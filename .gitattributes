@@ -1,0 +1,2 @@
+# Preserve the upstream release archive bytes on every checkout.
+upstream/** -text

@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "packages": [
+
+  ],
+  "root": {
+    "dependencies": {},
+    "name": "SQLiteEngine"
+  },
+  "toolchain": {
+    "commit": "b5b8167f1814f629028dbbd3e1dc831eee9b2a8a",
+    "ref": "b5b8167f1814f629028dbbd3e1dc831eee9b2a8a",
+    "url": "https://git.waozi.xyz/ziranlang/ziran.git"
+  }
+}

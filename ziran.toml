@@ -1,0 +1,10 @@
+[package]
+name = "SQLiteEngine"
+module_roots = ["src"]
+
+[toolchain]
+git = "https://git.waozi.xyz/ziranlang/ziran.git"
+ref = "b5b8167f1814f629028dbbd3e1dc831eee9b2a8a"
+
+[exports]
+Varint = "src/Varint.zi"

@@ -1,0 +1,5 @@
+/build/
+/backup/
+/ziran.local.toml
+# SQLite's shellB.test writes this fixture beside its Tcl source.
+/upstream/test/probe.txt
