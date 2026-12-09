@@ -10,32 +10,37 @@ static SqliteDatabase *loading[WEB_DATABASES];
 static unsigned next_handle = 1;
 
 EM_JS(void, browser_load, (unsigned handle, const char *name, size_t length), {
-  const key = new TextDecoder().decode(HEAPU8.slice(name, name + length));
-  const finish = (bytes, status) => {
-    let pointer = 0;
+  var key = new TextDecoder().decode(HEAPU8.slice(name, name + length));
+  function finish(bytes, status) {
+    var pointer = 0;
     if (bytes && bytes.length) {
       pointer = _zx_web_alloc(bytes.length);
       HEAPU8.set(bytes, pointer);
     }
     _zx_sqlite_web_loaded(handle, pointer, bytes ? bytes.length : 0, status);
-  };
-  let request;
+  }
+  var request;
   try {
     request = indexedDB.open("ziran-sqlite", 1);
   } catch (error) {
     finish(null, -1);
     return;
   }
-  request.onupgradeneeded = () = > request.result.createObjectStore("databases");
-  request.onerror = () = > finish(null, -1);
-  request.onsuccess = () => {
-    const store =
+  request.onupgradeneeded = function() {
+    request.result.createObjectStore("databases");
+  };
+  request.onerror = function() {
+    finish(null, -1);
+  };
+  request.onsuccess = function() {
+    var store =
         request.result.transaction("databases", "readonly").objectStore("databases");
-    const read = store.get(key);
-    read.onerror = () = > finish(null, -1);
-    read.onsuccess = () => {
-      const value = read.result;
-      finish(value instanceof Uint8Array ? value : null, 0);
+    var read = store.get(key);
+    read.onerror = function() {
+      finish(null, -1);
+    };
+    read.onsuccess = function() {
+      finish(read.result instanceof Uint8Array ? read.result : null, 0);
     };
   };
 });
@@ -43,17 +48,22 @@ EM_JS(void, browser_load, (unsigned handle, const char *name, size_t length), {
 EM_JS(void, browser_save,
       (const char *name, size_t name_length, const unsigned char *bytes, size_t length),
       {
-        const key = new TextDecoder().decode(HEAPU8.slice(name, name + name_length));
-        const image = HEAPU8.slice(bytes, bytes + length);
-        const request = indexedDB.open("ziran-sqlite", 1);
-        request.onupgradeneeded = () = > request.result.createObjectStore("databases");
-        request.onerror = () =
-            > console.error("sqlite: cannot open IndexedDB for " + key);
-        request.onsuccess = () => {
-          const transaction = request.result.transaction("databases", "readwrite",
-                                                         {durability : "strict"});
+        var key = new TextDecoder().decode(HEAPU8.slice(name, name + name_length));
+        var image = HEAPU8.slice(bytes, bytes + length);
+        var request = indexedDB.open("ziran-sqlite", 1);
+        request.onupgradeneeded = function() {
+          request.result.createObjectStore("databases");
+        };
+        request.onerror = function() {
+          console.error("sqlite: cannot open IndexedDB for " + key);
+        };
+        request.onsuccess = function() {
+          var transaction = request.result.transaction("databases", "readwrite",
+                                                       {durability : "strict"});
           transaction.objectStore("databases").put(image, key);
-          transaction.onerror = () = > console.error("sqlite: cannot save " + key);
+          transaction.onerror = function() {
+            console.error("sqlite: cannot save " + key);
+          };
         };
       });
 

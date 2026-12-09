@@ -10,6 +10,11 @@
   },
   "hosts": {
     "native": "native.json",
-    "include": ["database.h"]
+    "include": [
+      "database.c",
+      "database.h",
+      "posix.c",
+      "web.c"
+    ]
   }
 }
