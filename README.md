@@ -1,0 +1,49 @@
+# SQLite
+
+Import `open` from `ziran/sqlite/sqlite` to keep a local SQLite database. The
+module is C: `database.c` binds the SQLite API as natives, `posix.c` stores
+databases on Linux and `web.c` keeps them in browser storage. The TypeScript
+entry only declares the natives.
+
+```ts
+import { open } from "ziran/sqlite/sqlite";
+
+const database = open("catalog");
+// On the web, poll database.ready() on later frames before the first query.
+database.exec("CREATE TABLE IF NOT EXISTS item (name TEXT PRIMARY KEY, size INTEGER)");
+database.run("INSERT OR REPLACE INTO item VALUES (?, ?)", ["mesh", 42]);
+const rows = database.query("SELECT name, size FROM item WHERE size > ?", [10]);
+```
+
+`open(name)` takes a name of letters, digits, `_`, `-` and `.` (at most 128
+bytes) and returns a `Database`:
+
+- `ready()` is true once the database can be used. `error()` returns the reason
+  when it failed to open, or an empty string.
+- `exec(sql)` runs one or more statements without parameters.
+- `run(sql, parameters)` runs one statement and returns the changed row count.
+- `query(sql, parameters)` returns each row as a record of column names.
+- `close()` releases the connection. Unreachable databases close when they are
+  collected.
+
+Parameters and results are strings, numbers and `null`. Whole numbers bind as
+64-bit integers and other numbers as doubles; booleans bind as 0 or 1. Blob
+columns are rejected. Errors in SQL, bindings or a database that is not ready
+raise an error naming the method.
+
+## Hosts
+
+Linux links the system `libsqlite3` through pkg-config (`sqlite3`; Debian's
+`libsqlite3-dev`). Databases live in
+`$XDG_DATA_HOME/ziran/sqlite/<name>.db`, or `~/.local/share/ziran/sqlite/`.
+
+Browsers compile SQLite from Emscripten's `sqlite3` port into the
+application's WebAssembly module. A database opens in memory and loads its
+saved image from the origin's IndexedDB database `ziran-sqlite`
+asynchronously, so `ready()` is false until it has loaded. Each committed
+change outside an explicit transaction saves the serialized database back to
+IndexedDB with strict durability; group related writes in `BEGIN`/`COMMIT`
+to save once.
+
+Android has no provider yet: the NDK does not expose the platform SQLite
+library, so Android needs the amalgamation compiled into the application.
