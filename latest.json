@@ -1,0 +1,55 @@
+{
+  "bundle": {
+    "file": "bundle.tar",
+    "sha256": "19a26becf9dac8676cd70e5c959ece6d8848928bbb2acc07b6026107c4c93008"
+  },
+  "commit": "b4468e4bad52c80dac5cddd6e39f6fb4fc2e0df1",
+  "dependencies": {},
+  "dirty": false,
+  "entries": {
+    "sqlite": {
+      "api": {
+        "entry": -1,
+        "functions": 1,
+        "modules": [
+          {
+            "exports": [
+              {
+                "name": "open",
+                "type": "(arg0: string) => { \"close\": () => void; \"query\": (arg0: string, arg1: Array<string | number | null>) => Array<{ [key: string]: string | number | null; }>; \"run\": (arg0: string, arg1: Array<string | number | null>) => number; \"exec\": (arg0: string) => void; \"error\": () => string; \"ready\": () => boolean; }"
+              }
+            ],
+            "id": "sqlite.ts"
+          }
+        ],
+        "services": [],
+        "view": -1
+      },
+      "file": "sqlite.zx",
+      "interface": "sqlite.zx.d.ts",
+      "interface_sha256": "641b8ee0ea629fe7f71dc7fa40ccd43910d07be0a1210a5b1cac465d351e503b",
+      "kind": "library",
+      "sha256": "136cfa08377e7b4267504d4f0f8339394ec8db48ea03d229949aff18db623af0",
+      "source": "sqlite.ts"
+    }
+  },
+  "format": 1,
+  "hosts": {
+    "files": {
+      "database.c": "16800ab8c19ad5f68cc87818b505883a51095e584407a5948a92ccda0408efd4",
+      "database.h": "83410e98bc9cca19b9b6990f9a9fdb954a76958e76d20f6e912e87c843b90ac2",
+      "native.json": "3c0d5e9e0d52fbe47a9a09c7c40916cedb3c94aca790c65c00c926062cd24a73",
+      "posix.c": "d2620ed9a3a5c61db4465fae893544eb0e9e79dae2a645ec915e09c5a237a8d2",
+      "web.c": "95cdb5962d2f923c6cfcb331be59168d954c42dfa0aca46cd2eab69561d47dda"
+    },
+    "native": "native.json",
+    "service": null
+  },
+  "name": "ziran/sqlite",
+  "toolchain": {
+    "commit": "39b6b8b54309910287eb9a9ae21ae36cfbe7ecb0",
+    "compiler_sha256": "8807df313b44eb0c10745836a459ab4c3150498c7eb6cc76f0befff30ca21866",
+    "repository": "ziran/tao",
+    "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
+  }
+}
