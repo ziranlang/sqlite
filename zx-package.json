@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "ziran/sqlite",
-  "description": "SQLite databases for Ziran applications: libsqlite3 on Linux, the SQLite amalgamation compiled to WebAssembly in browsers.",
+  "description": "SQLite databases for Ziran applications on Linux, Android and the web.",
   "entries": {
     "sqlite": {
       "source": "sqlite.ts",

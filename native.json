@@ -5,6 +5,9 @@
     "sources": ["posix.c"],
     "packages": ["sqlite3"]
   },
+  "android": {
+    "sources": ["posix.c"]
+  },
   "web": {
     "sources": ["web.c"],
     "packages": ["sqlite3"]

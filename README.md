@@ -33,9 +33,13 @@ raise an error naming the method.
 
 ## Hosts
 
-Linux links the system `libsqlite3` through pkg-config (`sqlite3`; Debian's
-`libsqlite3-dev`). Databases live in
-`$XDG_DATA_HOME/ziran/sqlite/<name>.db`, or `~/.local/share/ziran/sqlite/`.
+Linux links `libsqlite3` through pkg-config (`sqlite3`; Debian's
+`libsqlite3-dev`, or the copy in `SQLITE_HOME` that UI builds already use).
+Android builds compile the verified SQLite amalgamation into `libziran.so`,
+and the module uses that copy. Both store databases in
+`$XDG_DATA_HOME/ziran/sqlite/<name>.db`. Android sets `XDG_DATA_HOME` to the
+application's private data directory, and Linux falls back to
+`~/.local/share`.
 
 Browsers compile SQLite from Emscripten's `sqlite3` port into the
 application's WebAssembly module. A database opens in memory and loads its
@@ -44,6 +48,3 @@ asynchronously, so `ready()` is false until it has loaded. Each committed
 change outside an explicit transaction saves the serialized database back to
 IndexedDB with strict durability; group related writes in `BEGIN`/`COMMIT`
 to save once.
-
-Android has no provider yet: the NDK does not expose the platform SQLite
-library, so Android needs the amalgamation compiled into the application.
