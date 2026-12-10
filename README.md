@@ -32,9 +32,13 @@ absolute directory without `.` or `..` components; `name` follows the same
 basename rules as `open`. The connection uses `SQLITE_OPEN_READONLY` and
 `immutable=1`, never creates a missing database or writes journal/WAL sidecars,
 and rejects symbolic links. Keep the imported snapshot unchanged until
-`close()`. It provides the same `Database` methods; attempted writes fail with
-SQLite's read-only error. This filesystem import API reports unsupported on
-the web. Opening a corrupt database can succeed before the first query; an
+`close()` on Linux and Android. Browsers read a regular snapshot from the runtime's
+memory filesystem into a private SQLite buffer, without opening IndexedDB or
+saving it there. Browser snapshots must use rollback journal format and contain
+at most 64 MiB; WAL-mode images are rejected. The temporary source can be removed
+after the browser connection opens. It provides the same `Database` methods;
+attempted writes fail with SQLite's read-only error.
+Opening a corrupt database can succeed before the first query; an
 importer should check `PRAGMA quick_check` before reading its expected schema.
 
 Parameters and results are strings, numbers and `null`. Whole numbers bind as
