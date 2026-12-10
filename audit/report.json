@@ -1,0 +1,96 @@
+{
+  "format": 1,
+  "module": "sqlite",
+  "audit_kind": "source-review",
+  "reviewer": "Codex-assisted internal review",
+  "reviewed_at": "2026-12-10",
+  "source_commit": "0d1c6d616a32a56466462a099632b3d83f679b16",
+  "status": "reviewed-with-findings",
+  "source_files": {
+    "database.c": "afa8c2ca2465026af052f0f8d7b22afc5f9fee706785d8ab0e81a284e1d0586e",
+    "database.h": "2a6a953ea7ae182ac5ac50497347e526df2ee44ccf44a279667b592970777ebe",
+    "native.json": "3c0d5e9e0d52fbe47a9a09c7c40916cedb3c94aca790c65c00c926062cd24a73",
+    "posix.c": "15e73f905461148bbbde6d6cf8076e53c74ee708ec455df97741ada52d05378e",
+    "sqlite.ts": "28cbb621f39b5ac59034899b376e32e8e6cabf6bf4c13ada0686a7ccebdcdc4d",
+    "web.c": "2b92168ae88f51192a467e92f2f32dee72a60ce23021bbd465dcd0e230e613e8",
+    "zx-package.json": "3424310228cef55bc8f82aaeeff08e05015c24886f614d0434b392b9c2a122e5"
+  },
+  "findings": [
+    {
+      "id": "SQLITE-1",
+      "severity": "medium",
+      "status": "open",
+      "title": "Imported snapshots rely on a caller-owned directory and immutable contents",
+      "files": [
+        "database.c",
+        "posix.c"
+      ],
+      "evidence": "The wrapper validates the directory syntax and basename. The POSIX provider rejects symbolic links at the directory leaf and file, validates the opened inode and keeps it alive across the SQLite connection. The caller controls intermediate path components and must keep the file contents stable throughout the read.",
+      "recommendation": "Create the import snapshot in an application-owned directory and hold its contents stable until closing the database."
+    },
+    {
+      "id": "SQLITE-2",
+      "severity": "medium",
+      "status": "open",
+      "title": "The import API exposes generic SQL and collects query results without a row budget",
+      "files": [
+        "database.c",
+        "posix.c",
+        "sqlite.ts"
+      ],
+      "evidence": "Read-only immutable opening protects the primary snapshot from edits. Callers can pass statements to the generic Database methods and receive fully accumulated query results. The wrapper sets no SQLite authorizer, schema restrictions, or explicit limits for input and returned data.",
+      "recommendation": "Use application-owned statements, validate database integrity and expected schema before import, and bound file size, imported rows and field lengths."
+    },
+    {
+      "id": "SQLITE-3",
+      "severity": "medium",
+      "status": "open",
+      "title": "Browser commits have no durable acknowledgement or transaction version check",
+      "files": [
+        "web.c"
+      ],
+      "evidence": "The provider queues the entire serialized database for a strict-durability IndexedDB transaction, then records the change count immediately. Transaction failure is reported only to the browser log. Each save replaces a database key without comparing a revision established at load time.",
+      "recommendation": "Use a single writer per browser storage key where possible. Expose transaction acknowledgement and compare revisions before using the provider for durable concurrent writes."
+    },
+    {
+      "id": "SQLITE-4",
+      "severity": "low",
+      "status": "open",
+      "title": "Database confidentiality relies on the selected filesystem or browser origin",
+      "files": [
+        "posix.c",
+        "web.c",
+        "native.json"
+      ],
+      "evidence": "The providers use host SQLite with application data directories and IndexedDB. The module does not configure encryption at rest or manage database encryption keys.",
+      "recommendation": "Use the host storage boundary and separate application-level encryption for records needing protection beyond it."
+    }
+  ],
+  "limitations": [
+    "Reviewed the wrapper, interfaces and provider configuration at the fingerprinted commit.",
+    "SQLite engine implementation, platform access controls, caller data schemas and device picker are outside the review scope.",
+    "Linux snapshot tests covered a read-only query, stable Unicode identifiers and bytes, missing files and rejected writes. The browser findings were identified by source review."
+  ],
+  "quantum": {
+    "classification": "not-cryptographic",
+    "algorithms": [],
+    "notes": "Database persistence delegates access control to the host and supplies no cryptographic guarantees."
+  },
+  "references": [
+    {
+      "title": "SQLite guidance for untrusted databases",
+      "url": "https://sqlite.org/security.html",
+      "accessed_at": "2026-12-10"
+    },
+    {
+      "title": "SQLite URI filenames and immutable database semantics",
+      "url": "https://sqlite.org/uri.html",
+      "accessed_at": "2026-12-10"
+    },
+    {
+      "title": "NIST SP 800-218 Secure Software Development Framework v1.1 final",
+      "url": "https://csrc.nist.gov/pubs/sp/800/218/final",
+      "accessed_at": "2026-12-10"
+    }
+  ]
+}
