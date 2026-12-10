@@ -4,7 +4,7 @@
   "audit_kind": "source-review",
   "reviewer": "Codex-assisted internal review",
   "reviewed_at": "2026-12-10",
-  "source_commit": "0d1c6d616a32a56466462a099632b3d83f679b16",
+  "source_commit": "9e70a50f3530cffc5bbbeb0e363ca0ee180d0a20",
   "status": "reviewed-with-findings",
   "source_files": {
     "database.c": "afa8c2ca2465026af052f0f8d7b22afc5f9fee706785d8ab0e81a284e1d0586e",
@@ -12,7 +12,7 @@
     "native.json": "3c0d5e9e0d52fbe47a9a09c7c40916cedb3c94aca790c65c00c926062cd24a73",
     "posix.c": "15e73f905461148bbbde6d6cf8076e53c74ee708ec455df97741ada52d05378e",
     "sqlite.ts": "28cbb621f39b5ac59034899b376e32e8e6cabf6bf4c13ada0686a7ccebdcdc4d",
-    "web.c": "2b92168ae88f51192a467e92f2f32dee72a60ce23021bbd465dcd0e230e613e8",
+    "web.c": "4813e3c5899007cb80884880dc97b74e9b339724adac5adfa695265b69734645",
     "zx-package.json": "3424310228cef55bc8f82aaeeff08e05015c24886f614d0434b392b9c2a122e5"
   },
   "findings": [
@@ -23,9 +23,10 @@
       "title": "Imported snapshots rely on a caller-owned directory and immutable contents",
       "files": [
         "database.c",
-        "posix.c"
+        "posix.c",
+        "web.c"
       ],
-      "evidence": "The wrapper validates the directory syntax and basename. The POSIX provider rejects symbolic links at the directory leaf and file, validates the opened inode and keeps it alive across the SQLite connection. The caller controls intermediate path components and must keep the file contents stable throughout the read.",
+      "evidence": "The wrapper validates the directory syntax and basename. The POSIX provider rejects symbolic links at the directory leaf and file, validates the opened inode and keeps it alive across the SQLite connection. The caller controls intermediate path components and must keep the file contents stable throughout the read. The browser provider opens the same regular-file boundary and copies a bounded rollback-mode snapshot into a read-only SQLite deserialization buffer; the private image no longer depends on the source after opening.",
       "recommendation": "Create the import snapshot in an application-owned directory and hold its contents stable until closing the database."
     },
     {
