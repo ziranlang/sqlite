@@ -26,6 +26,17 @@ bytes) and returns a `Database`:
 - `close()` releases the connection. Unreachable databases close when they are
   collected.
 
+`openReadOnly(root, name)` opens a regular database snapshot previously copied
+into the caller's private directory, such as an imported backup. `root` is an
+absolute directory without `.` or `..` components; `name` follows the same
+basename rules as `open`. The connection uses `SQLITE_OPEN_READONLY` and
+`immutable=1`, never creates a missing database or writes journal/WAL sidecars,
+and rejects symbolic links. Keep the imported snapshot unchanged until
+`close()`. It provides the same `Database` methods; attempted writes fail with
+SQLite's read-only error. This filesystem import API reports unsupported on
+the web. Opening a corrupt database can succeed before the first query; an
+importer should check `PRAGMA quick_check` before reading its expected schema.
+
 Parameters and results are strings, numbers and `null`. Whole numbers bind as
 64-bit integers and other numbers as doubles; booleans bind as 0 or 1. Blob
 columns are rejected. Errors in SQL, bindings or a database that is not ready

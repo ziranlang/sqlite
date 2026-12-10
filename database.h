@@ -17,11 +17,16 @@ typedef struct {
   char error[256];
   int saved_changes;
   unsigned handle;
+  int imported_descriptor;
 } SqliteDatabase;
 
 /* Opens the connection for DATABASE->name. A host that loads its image
    asynchronously leaves the state at SQLITE_DATABASE_LOADING. */
 void sqlite_host_open(SqliteDatabase *database);
+
+/* Opens an existing regular file without changing it or creating sidecars. */
+void sqlite_host_open_readonly(SqliteDatabase *database, const char *root,
+                               const char *name);
 
 /* Persists committed changes when the host keeps the database in memory. */
 void sqlite_host_commit(SqliteDatabase *database);

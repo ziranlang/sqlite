@@ -14,3 +14,7 @@ export interface Database {
 }
 
 export const open: (name: string) => Database = native("sqlite.open");
+
+/** Opens an imported database snapshot without modifying its bytes. */
+export const openReadOnly: (root: string, name: string) => Database =
+  native("sqlite.openReadOnly");

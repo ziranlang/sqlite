@@ -20,8 +20,8 @@ static void database_release(SqliteDatabase *database) {
   if (database->state == SQLITE_DATABASE_CLOSED) {
     return;
   }
+  sqlite_host_close(database);
   if (database->connection) {
-    sqlite_host_close(database);
     sqlite3_close_v2(database->connection);
     database->connection = NULL;
   }
@@ -71,6 +71,25 @@ static int valid_name(const char *name, size_t length) {
     }
   }
   return 1;
+}
+
+static int valid_root(const char *root, size_t length) {
+  if (length == 0 || length > 4096 || root[0] != '/' || memchr(root, '\0', length)) {
+    return 0;
+  }
+  for (size_t start = 1; start < length;) {
+    size_t end = start;
+    while (end < length && root[end] != '/') {
+      end++;
+    }
+    size_t size = end - start;
+    if (size == 0 || (size == 1 && root[start] == '.') ||
+        (size == 2 && root[start] == '.' && root[start + 1] == '.')) {
+      return 0;
+    }
+    start = end + 1;
+  }
+  return length == 1 || root[length - 1] != '/';
 }
 
 static int bind_value(sqlite3_stmt *statement, int position, ZxRuntime *r,
@@ -260,6 +279,17 @@ static void bind(ZxRuntime *r, ZxValue methods, const char *name, ZxNative funct
   zx_set(r, methods, zx_utf8(r, name), zx_native_closure(r, function, NULL, 0));
 }
 
+static ZxValue database_object(ZxRuntime *r, SqliteDatabase *database) {
+  ZxValue methods = zx_object(r, NULL, NULL, 0);
+  bind(r, methods, "ready", method_ready);
+  bind(r, methods, "error", method_error);
+  bind(r, methods, "exec", method_exec);
+  bind(r, methods, "run", method_run);
+  bind(r, methods, "query", method_query);
+  bind(r, methods, "close", method_close);
+  return zx_userdata(r, &database_class, database, methods);
+}
+
 static ZxValue sqlite_open(ZxRuntime *r, ZxValue self, const ZxValue *args,
                            size_t count) {
   (void)self;
@@ -276,17 +306,38 @@ static ZxValue sqlite_open(ZxRuntime *r, ZxValue self, const ZxValue *args,
   }
   database->name = name;
   sqlite_host_open(database);
-  ZxValue methods = zx_object(r, NULL, NULL, 0);
-  bind(r, methods, "ready", method_ready);
-  bind(r, methods, "error", method_error);
-  bind(r, methods, "exec", method_exec);
-  bind(r, methods, "run", method_run);
-  bind(r, methods, "query", method_query);
-  bind(r, methods, "close", method_close);
-  return zx_userdata(r, &database_class, database, methods);
+  return database_object(r, database);
+}
+
+static ZxValue sqlite_open_readonly(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                                    size_t count) {
+  (void)self;
+  size_t root_length, name_length;
+  /* Check both types before allocating either argument. */
+  if (count < 2 || args[0].type != ZX_STRING || args[1].type != ZX_STRING) {
+    fail(r, "openReadOnly", "expected an absolute directory and a basename");
+  }
+  char *root = zx_to_utf8_bytes(r, args[0], &root_length);
+  char *name = zx_to_utf8_bytes(r, args[1], &name_length);
+  if (!valid_root(root, root_length) || !valid_name(name, name_length)) {
+    free(root);
+    free(name);
+    fail(r, "openReadOnly", "expected an absolute directory and a safe basename");
+  }
+  SqliteDatabase *database = calloc(1, sizeof *database);
+  if (!database) {
+    free(root);
+    free(name);
+    fail(r, "openReadOnly", "out of memory");
+  }
+  database->name = name;
+  sqlite_host_open_readonly(database, root, name);
+  free(root);
+  return database_object(r, database);
 }
 
 void zx_sqlite_register(ZxRuntime *r, void *platform) {
   (void)platform;
   zx_register_native(r, "sqlite.open", sqlite_open);
+  zx_register_native(r, "sqlite.openReadOnly", sqlite_open_readonly);
 }

@@ -147,6 +147,14 @@ void sqlite_host_open(SqliteDatabase *database) {
   browser_load(database->handle, database->name, strlen(database->name));
 }
 
+void sqlite_host_open_readonly(SqliteDatabase *database, const char *root,
+                               const char *name) {
+  (void)root;
+  (void)name;
+  sqlite_database_fail(database,
+                       "imported filesystem snapshots are unsupported on the web");
+}
+
 void sqlite_host_commit(SqliteDatabase *database) {
   if (database->state != SQLITE_DATABASE_READY ||
       !sqlite3_get_autocommit(database->connection) ||
