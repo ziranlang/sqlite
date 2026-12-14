@@ -1,6 +1,7 @@
 {
   "format": 1,
   "name": "ziran/sqlite",
+  "license": "BSD-3-Clause",
   "description": "SQLite databases on Linux, Android and the web.",
   "entries": {
     "sqlite": {
@@ -16,5 +17,6 @@
       "posix.c",
       "web.c"
     ]
-  }
+  },
+  "assets": ["LICENSE"]
 }
