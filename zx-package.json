@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "imageFormat": "ZX04",
+  "imageFormat": "ZX01",
   "name": "ziran/sqlite",
   "license": "BSD-3-Clause",
   "description": "SQLite databases on Linux, Android and the web.",
