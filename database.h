@@ -23,6 +23,8 @@ typedef struct {
 /* Opens the connection for DATABASE->name. A host that loads its image
    asynchronously leaves the state at SQLITE_DATABASE_LOADING. */
 void sqlite_host_open(SqliteDatabase *database);
+void sqlite_host_open_at(SqliteDatabase *database, const char *root, const char *name,
+                         int read_only, int create, int busy_timeout_ms);
 
 /* Opens an existing regular file without changing it or creating sidecars. */
 void sqlite_host_open_readonly(SqliteDatabase *database, const char *root,

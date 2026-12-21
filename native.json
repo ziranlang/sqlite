@@ -1,6 +1,6 @@
 {
   "register": "zx_sqlite_register",
-  "sources": ["database.c"],
+  "sources": ["database.c", "file.c"],
   "native": {
     "sources": ["posix.c"],
     "packages": ["sqlite3"]

@@ -1,6 +1,9 @@
 #include "database.h"
 
 #include "zx/runtime.h"
+#include "zx/numeric_views.h"
+#include <inttypes.h>
+#include <limits.h>
 
 #include <math.h>
 #include <stdio.h>
@@ -92,6 +95,50 @@ static int valid_root(const char *root, size_t length) {
   return length == 1 || root[length - 1] != '/';
 }
 
+/* Canonical decimal transfers preserve every signed 64-bit integer. */
+static int parse_int64(const char *text, size_t length, sqlite3_int64 *result) {
+  size_t index = length && text[0] == '-' ? 1 : 0;
+  int negative = index != 0;
+  if (index == length || (text[index] == '0' && length - index != 1) ||
+      (negative && length == 2 && text[1] == '0')) {
+    return 0;
+  }
+  uint64_t value = 0;
+  uint64_t limit = negative ? UINT64_C(9223372036854775808) : INT64_MAX;
+  for (; index < length; index++) {
+    unsigned digit = (unsigned)(text[index] - '0');
+    if (digit > 9 || value > (limit - digit) / 10) {
+      return 0;
+    }
+    value = value * 10 + digit;
+  }
+  *result = negative
+                ? (value == UINT64_C(9223372036854775808) ? INT64_MIN : -(int64_t)value)
+                : (int64_t)value;
+  return 1;
+}
+
+static ZxValue int64_value(ZxRuntime *r, sqlite3_int64 integer) {
+  char text[32];
+  snprintf(text, sizeof text, "%" PRId64, (int64_t)integer);
+  ZxValue key = zx_utf8(r, "int64"), value = zx_utf8(r, text);
+  return zx_object(r, &key, &value, 1);
+}
+
+static ZxValue sqlite_make_int64(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                                 size_t count) {
+  (void)self;
+  size_t length;
+  char *text = zx_check_string(r, args, count, 0, &length, "sqlite.int64");
+  sqlite3_int64 integer;
+  int valid = parse_int64(text, length, &integer);
+  free(text);
+  if (!valid) {
+    fail(r, "int64", "expected a canonical signed 64-bit decimal");
+  }
+  return int64_value(r, integer);
+}
+
 static int bind_value(sqlite3_stmt *statement, int position, ZxRuntime *r,
                       ZxValue value) {
   if (value.type == ZX_NULL || value.type == ZX_VOID) {
@@ -111,6 +158,24 @@ static int bind_value(sqlite3_stmt *statement, int position, ZxRuntime *r,
     size_t length;
     char *text = zx_to_utf8_bytes(r, value, &length);
     return sqlite3_bind_text64(statement, position, text, length, free, SQLITE_UTF8);
+  }
+  int kind;
+  size_t length;
+  const void *bytes = zx_numeric_elements(value, &kind, &length);
+  if (bytes && kind == ZX_TA_U8) {
+    return sqlite3_bind_blob64(statement, position, bytes, length, SQLITE_TRANSIENT);
+  }
+  if (value.type == ZX_OBJECT) {
+    ZxValue decimal = zx_get(r, value, zx_utf8(r, "int64"));
+    if (decimal.type == ZX_STRING) {
+      char *text = zx_to_utf8_bytes(r, decimal, &length);
+      sqlite3_int64 integer;
+      int valid = parse_int64(text, length, &integer);
+      free(text);
+      if (valid) {
+        return sqlite3_bind_int64(statement, position, integer);
+      }
+    }
   }
   return SQLITE_MISMATCH;
 }
@@ -151,8 +216,16 @@ static sqlite3_stmt *prepare(ZxRuntime *r, SqliteDatabase *database,
 
 static ZxValue column_value(ZxRuntime *r, sqlite3_stmt *statement, int column) {
   switch (sqlite3_column_type(statement, column)) {
-  case SQLITE_INTEGER:
-    return zx_number((double)sqlite3_column_int64(statement, column));
+  case SQLITE_INTEGER: {
+    sqlite3_int64 value = sqlite3_column_int64(statement, column);
+    if (value < -INT64_C(9007199254740991) || value > INT64_C(9007199254740991)) {
+      return int64_value(r, value);
+    }
+    return zx_number((double)value);
+  }
+  case SQLITE_BLOB:
+    return zx_numeric_array(r, ZX_TA_U8, sqlite3_column_blob(statement, column),
+                            (size_t)sqlite3_column_bytes(statement, column));
   case SQLITE_FLOAT:
     return zx_number(sqlite3_column_double(statement, column));
   case SQLITE_TEXT: {
@@ -249,7 +322,7 @@ static ZxValue method_query(ZxRuntime *r, ZxValue self, const ZxValue *args,
         free(keys);
         free(values);
         sqlite3_finalize(statement);
-        fail(r, "query", "blob columns are not supported");
+        fail(r, "query", "unsupported column type");
       }
     }
     ZxValue row = zx_object(r, keys, values, (size_t)columns);
@@ -263,6 +336,13 @@ static ZxValue method_query(ZxRuntime *r, ZxValue self, const ZxValue *args,
   }
   sqlite_host_commit(database);
   return rows;
+}
+
+static ZxValue method_autocommit(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                                 size_t count) {
+  (void)self;
+  SqliteDatabase *database = ready_database(r, args, count, "autocommit");
+  return zx_boolean(sqlite3_get_autocommit(database->connection));
 }
 
 static ZxValue method_close(ZxRuntime *r, ZxValue self, const ZxValue *args,
@@ -287,6 +367,7 @@ static ZxValue database_object(ZxRuntime *r, SqliteDatabase *database) {
   bind(r, methods, "run", method_run);
   bind(r, methods, "query", method_query);
   bind(r, methods, "close", method_close);
+  bind(r, methods, "autocommit", method_autocommit);
   return zx_userdata(r, &database_class, database, methods);
 }
 
@@ -336,8 +417,58 @@ static ZxValue sqlite_open_readonly(ZxRuntime *r, ZxValue self, const ZxValue *a
   return database_object(r, database);
 }
 
+static ZxValue sqlite_open_at(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                              size_t count) {
+  (void)self;
+  if (count < 2 || args[0].type != ZX_STRING || args[1].type != ZX_STRING) {
+    fail(r, "openAt", "expected an absolute directory and a basename");
+  }
+  int read_only = 0, create = 0, timeout = 0;
+  if (count > 2 && args[2].type != ZX_VOID) {
+    if (args[2].type != ZX_OBJECT) {
+      fail(r, "openAt", "options must be an object");
+    }
+    ZxValue ro = zx_get(r, args[2], zx_utf8(r, "readOnly"));
+    ZxValue cr = zx_get(r, args[2], zx_utf8(r, "create"));
+    ZxValue busy = zx_get(r, args[2], zx_utf8(r, "busyTimeoutMs"));
+    if ((ro.type != ZX_VOID && ro.type != ZX_BOOLEAN) ||
+        (cr.type != ZX_VOID && cr.type != ZX_BOOLEAN) ||
+        (busy.type != ZX_VOID &&
+         (busy.type != ZX_NUMBER || !isfinite(busy.number) || busy.number < 0 ||
+          busy.number > INT_MAX || floor(busy.number) != busy.number))) {
+      fail(r, "openAt", "invalid open options");
+    }
+    read_only = ro.type == ZX_BOOLEAN && ro.number != 0;
+    create = cr.type == ZX_BOOLEAN && cr.number != 0;
+    timeout = busy.type == ZX_NUMBER ? (int)busy.number : 0;
+    if (read_only && create) {
+      fail(r, "openAt", "readOnly and create cannot both be true");
+    }
+  }
+  size_t root_length, name_length;
+  char *root = zx_to_utf8_bytes(r, args[0], &root_length);
+  char *name = zx_to_utf8_bytes(r, args[1], &name_length);
+  if (!valid_root(root, root_length) || !valid_name(name, name_length)) {
+    free(root);
+    free(name);
+    fail(r, "openAt", "expected an absolute directory and a safe basename");
+  }
+  SqliteDatabase *database = calloc(1, sizeof *database);
+  if (!database) {
+    free(root);
+    free(name);
+    fail(r, "openAt", "out of memory");
+  }
+  database->name = name;
+  sqlite_host_open_at(database, root, name, read_only, create, timeout);
+  free(root);
+  return database_object(r, database);
+}
+
 void zx_sqlite_register(ZxRuntime *r, void *platform) {
   (void)platform;
   zx_register_native(r, "sqlite.open", sqlite_open);
+  zx_register_native(r, "sqlite.int64", sqlite_make_int64);
+  zx_register_native(r, "sqlite.openAt", sqlite_open_at);
   zx_register_native(r, "sqlite.openReadOnly", sqlite_open_readonly);
 }

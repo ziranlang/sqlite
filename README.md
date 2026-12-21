@@ -41,10 +41,67 @@ attempted writes fail with SQLite's read-only error.
 Opening a corrupt database can succeed before the first query; an
 importer should check `PRAGMA quick_check` before reading its expected schema.
 
-Parameters and results are strings, numbers and `null`. Whole numbers bind as
-64-bit integers and other numbers as doubles; booleans bind as 0 or 1. Blob
-columns are rejected. Errors in SQL, bindings or a database that is not ready
-raise an error naming the method.
+`openAt(root, name, options?)` opens an independent live file connection in a
+caller-owned private directory. It uses the same safe absolute-root and basename
+rules as `openReadOnly`, with no added `.db` suffix. Keep the directory and its
+entries stable during open. Symlinks and nonregular entries are rejected.
+Defaults are existing-only read/write, without creation or truncation. Set
+`create: true` to permit creation, or `readOnly: true` for a live read-only
+connection that participates in SQLite locking (rather than an immutable
+snapshot). `readOnly` and `create` cannot both be true. `busyTimeoutMs` is an
+integer from 0 to 2147483647, default 0, passed to SQLite's busy handler. It may
+block the calling thread while SQLite waits for locks; SQLite can return BUSY
+earlier to avoid deadlock. Ready/error reporting matches `open`. On browsers
+this API opens the runtime's memory filesystem directly, with no IndexedDB
+load or save; persistence and process locking depend on the host filesystem.
+
+`database.autocommit()` reports SQLite's actual transaction state: false inside
+an explicit transaction, true after commit or rollback. It raises on a closed,
+failed or loading database, as query/run do.
+
+Parameters support strings, numbers, booleans, `null`, `Uint8Array` and
+`SqlInt64`. Safe whole numbers bind as integers; other numbers bind as doubles.
+Booleans bind as 0 or 1. BLOB binds copy the selected Uint8Array view immediately,
+including its offset and length. Query BLOBs are independent owned Uint8Arrays
+that remain valid after later queries or closing the database. Empty BLOBs
+remain distinct from SQL NULL.
+
+Use `int64("9223372036854775807")` to bind exact 64-bit integers. It returns
+`SqlInt64`, an object with a readonly `int64` decimal-string field. The signed
+range is -9223372036854775808 through 9223372036854775807. Input must be canonical
+decimal: no whitespace, plus, leading zeroes, negative zero or embedded NUL.
+Equivalent `{ int64: decimal }` parameters are validated on binding. Query
+INTEGERs within ±9007199254740991 remain numbers; larger INTEGERs return
+SqlInt64 objects with exact decimal strings. Use doubles only when approximate
+numeric transfer is intended. SQL/binding errors raise an error naming the
+method; invalid int64 binds do not commit or roll back the caller's transaction.
+
+```ts
+import { openAt, int64 } from "ziran/sqlite/sqlite";
+const db = openAt(privateDirectory, "catalog.db", { create: true, busyTimeoutMs: 50 });
+db.exec("CREATE TABLE IF NOT EXISTS item (id INTEGER, data BLOB)");
+db.run("INSERT INTO item VALUES (?, ?)", [int64("9007199254740993"), new Uint8Array([0, 255])]);
+db.close();
+```
+
+## Focused verification and reuse
+
+Run `python3 tests/run.py` from this module in the SDK checkout. It uses the
+existing `build/libzx.a` and `build/ziran-compile` without rebuilding either.
+It compiles and runs a TypeScript consumer on ZX, plus real C adapter tests for
+BLOB lifetime/partial views/empty values, exact int64 boundaries and rejection,
+autocommit and unchanged transaction/temp state on invalid binds, independent
+connections, existing-only open, read-only writes, unsafe paths, FIFO rejection,
+timed lock contention and a fresh-process lock probe. Fixtures are removed on
+success and failure. Linux is exercised; Android and browser execution remain
+unverified by this focused suite.
+
+The implementation reuses the existing SQLite engine (public domain) and ZX's
+owned numeric-array API (BSD-3-Clause), with no new engine or dependency. It
+uses [SQLite transient BLOB bindings](https://sqlite.org/c3ref/bind_blob.html),
+copies [column data before finalization](https://sqlite.org/c3ref/column_blob.html),
+uses [open flags and checks read/write mode](https://sqlite.org/c3ref/open.html),
+and delegates waits to [SQLite busy_timeout](https://sqlite.org/c3ref/busy_timeout.html).
 
 ## Hosts
 

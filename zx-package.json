@@ -14,6 +14,7 @@
     "native": "native.json",
     "include": [
       "database.c",
+      "file.c",
       "database.h",
       "posix.c",
       "web.c"
