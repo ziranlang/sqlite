@@ -313,7 +313,6 @@ static ZxValue method_query(ZxRuntime *r, ZxValue self, const ZxValue *args,
     keys[column] = zx_utf8(r, sqlite3_column_name(statement, column));
   }
   ZxValue rows = zx_array(r, NULL, 0);
-  ZxValue push = zx_utf8(r, "push");
   int status;
   while ((status = sqlite3_step(statement)) == SQLITE_ROW) {
     for (int column = 0; column < columns; column++) {
@@ -326,7 +325,7 @@ static ZxValue method_query(ZxRuntime *r, ZxValue self, const ZxValue *args,
       }
     }
     ZxValue row = zx_object(r, keys, values, (size_t)columns);
-    zx_method(r, rows, push, &row, 1);
+    zx_array_push(r, rows, row);
   }
   free(keys);
   free(values);
