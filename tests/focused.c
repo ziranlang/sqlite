@@ -109,6 +109,9 @@ int main(int argc, char **argv) {
   sqlite3_finalize(insert);
   /* Subarray storage starts at its own byte offset, never the backing origin. */
   blob = zx_numeric_array(r, ZX_TA_U8, data, sizeof data);
+  ZxValue subarray[] = {zx_number(232), zx_utf8(r, "subarray"), zx_number(2),
+                        zx_void()};
+  zx_call(r, zx_builtin(r, ZX_BUILTIN_METHOD_DEFINE), subarray, 4);
   ZxValue slice_args[] = {zx_number(1), zx_number(3)};
   ZxValue slice = zx_method(r, blob, zx_utf8(r, "subarray"), slice_args, 2);
   assert(sqlite3_prepare_v2(first.connection, "SELECT ?", -1, &insert, NULL) ==
