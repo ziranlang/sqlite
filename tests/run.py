@@ -28,3 +28,11 @@ image = build / "typed.zx"
 subprocess.run([str(SDK / "build/ziran-compile"), "encode", str(MODULE / "tests/typed.ts"), "-o", str(image)], check=True)
 with tempfile.TemporaryDirectory(prefix="sqlite-", dir=os.environ.get("TMPDIR")) as root:
     subprocess.run([str(binary), root, str(image)], check=True, timeout=10)
+
+journal = build / "sqlite-journal"
+subprocess.run(shlex.split(os.environ.get("CC", "cc")) + [
+    "-std=c99", "-Wall", "-Wextra", "-Werror", str(MODULE / "tests/journal.c"),
+    "-o", str(journal), *sqlite_flags, "-lsqlite3",
+], check=True)
+with tempfile.TemporaryDirectory(prefix="journal-", dir=os.environ.get("TMPDIR")) as root:
+    subprocess.run([str(journal), root], check=True, timeout=10)

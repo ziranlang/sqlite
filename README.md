@@ -120,3 +120,32 @@ asynchronously, so `ready()` is false until it has loaded. Each committed
 change outside an explicit transaction saves the serialized database back to
 IndexedDB with strict durability; group related writes in `BEGIN`/`COMMIT`
 to save once.
+
+## Native document journal
+
+Linux and Android workers can include `../sqlite/ziran_sqlite_journal.h`
+from a sibling module. Use C99 with POSIX.1-2008 declarations enabled and
+link the existing public-domain SQLite engine (3.31 or newer for
+`SQLITE_OPEN_NOFOLLOW`, tested locally with 3.50.4). The header uses no ZX
+runtime or global connection. Give it a dedicated database path in a trusted,
+stable private directory without symlinks, including in parent components
+and SQLite sidecars. Hold the storage namespace lock across the whole edit
+or recovery sequence.
+
+- `zx_journal_stage(path, name, source_version, text, length)` commits one
+  insert or replacement per name with `synchronous=FULL`. Names and source
+  version tokens are nonempty C strings up to 64 KiB each. The payload is
+  a BLOB up to 16 MiB. Embedded NULs are preserved and a null pointer is
+  allowed for zero bytes.
+- `zx_journal_pending(path, name, &version, &text, &length)` returns 1 for
+  a row, 0 for a missing database or edit, and -1 on error. On success,
+  `free()` both returned strings. Both have trailing NULs. Use `length`
+  for the payload. A writable directory allows SQLite to recover after a crash.
+- Replay only when the original file version still matches. Once the file
+  projection is durable, call `zx_journal_clear(path, name)`. Clearing an
+  absent edit succeeds. Both write calls return 1 on success and 0 on failure.
+  Leave edits pending on conflicts or failed projections.
+
+`python3 tests/run.py` includes a native process crash during an uncommitted
+replacement, binary and empty edits, size limits, contention, malformed data
+and symlink checks. It does not simulate a power outage.

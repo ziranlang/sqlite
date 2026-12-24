@@ -16,6 +16,7 @@
       "database.c",
       "file.c",
       "database.h",
+      "ziran_sqlite_journal.h",
       "posix.c",
       "web.c"
     ]
