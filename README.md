@@ -149,3 +149,10 @@ or recovery sequence.
 `python3 tests/run.py` includes a native process crash during an uncommitted
 replacement, binary and empty edits, size limits, contention, malformed data
 and symlink checks. It does not simulate a power outage.
+
+Windows uses the SDK’s SQLite library and the same C99 database bindings as
+Linux. Named databases live in `%APPDATA%/ziran/sqlite`. Directory arguments
+use drive-absolute paths such as `C:/data`. The SDK’s Windows host walks the
+path with directory handles and rejects links. Keep the directory stable while
+opening files and leave immutable import snapshots unchanged while in use.
+`tests/windows.sh` exercises these contracts on a private Wine prefix.

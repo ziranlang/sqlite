@@ -3,7 +3,7 @@
   "imageFormat": "ZX01",
   "name": "ziran/sqlite",
   "license": "BSD-3-Clause",
-  "description": "SQLite databases on Linux, Android and the web.",
+  "description": "SQLite databases on Linux, Windows, Android and the web.",
   "entries": {
     "sqlite": {
       "source": "sqlite.ts",
@@ -18,6 +18,7 @@
       "database.h",
       "ziran_sqlite_journal.h",
       "posix.c",
+      "windows.c",
       "web.c"
     ]
   },

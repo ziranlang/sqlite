@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Open named databases, independent files and immutable imports on Windows.
+
 - Open databases below linked parent directories, as Android's `/data/user/0`, and create
   new `openAt` files with mode 0600 under any umask.
 - Add a crash-safe native journal for pending document edits.

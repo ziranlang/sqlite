@@ -1,15 +1,16 @@
 {
   "register": "zx_sqlite_register",
-  "sources": ["database.c", "file.c"],
+  "sources": ["database.c"],
+  "windows": {"sources": ["windows.c"], "libraries": ["sqlite3"]},
   "native": {
-    "sources": ["posix.c"],
+    "sources": ["file.c", "posix.c"],
     "packages": ["sqlite3"]
   },
   "android": {
-    "sources": ["posix.c"]
+    "sources": ["file.c", "posix.c"]
   },
   "web": {
-    "sources": ["web.c"],
+    "sources": ["file.c", "web.c"],
     "packages": ["sqlite3"]
   }
 }

@@ -77,6 +77,15 @@ static int valid_name(const char *name, size_t length) {
 }
 
 static int valid_root(const char *root, size_t length) {
+#ifdef _WIN32
+  if (length < 3 || length > 4096 || root[1] != ':' ||
+      !((root[0] >= 'A' && root[0] <= 'Z') || (root[0] >= 'a' && root[0] <= 'z')) ||
+      memchr(root, '\\', length) || memchr(root + 2, ':', length - 2)) {
+    return 0;
+  }
+  root += 2;
+  length -= 2;
+#endif
   if (length == 0 || length > 4096 || root[0] != '/' || memchr(root, '\0', length)) {
     return 0;
   }
