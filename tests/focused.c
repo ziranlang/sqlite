@@ -57,7 +57,18 @@ int main(int argc, char **argv) {
   options_value = zx_number(-1);
   open_args[2] = zx_object(r, &options_key, &options_value, 1);
   assert(!zx_protected_call(r, open_fn, open_args, 3, &api));
-  sqlite_host_open_at(&first, root, "test.db", 0, 1, 0);
+  /* A parent link, as in Android's /data/user/0, and a permissive umask. */
+  char parent[4096], linked[4096];
+  snprintf(parent, sizeof parent, "%s/parent", root);
+  snprintf(linked, sizeof linked, "%s/parent%s", root, strrchr(root, '/'));
+  snprintf(path, sizeof path, "%s/..", root);
+  assert(symlink(path, parent) == 0);
+  mode_t mask = umask(022);
+  sqlite_host_open_at(&first, linked, "test.db", 0, 1, 0);
+  umask(mask);
+  struct stat created;
+  snprintf(path, sizeof path, "%s/test.db", root);
+  assert(stat(path, &created) == 0 && (created.st_mode & 0777) == 0600);
   assert(first.state == SQLITE_DATABASE_READY);
   assert(sqlite3_exec(first.connection, "CREATE TABLE t(b BLOB, n INTEGER)", NULL, NULL,
                       NULL) == SQLITE_OK);

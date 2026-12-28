@@ -2,7 +2,9 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -25,12 +27,32 @@ void sqlite_host_open_at(SqliteDatabase *database, const char *root, const char 
         database, "database must be an existing regular file unless create is true");
     return;
   }
-  char path[4352];
-  int size = snprintf(path, sizeof path, "%s/%s", root, name);
+  /* SQLITE_OPEN_NOFOLLOW refuses links anywhere in the path. Parents may be links, as
+     Android's /data/user/0 is, so open the directory by its real path. */
+  char real[PATH_MAX], path[PATH_MAX + 256];
+  if (!realpath(root, real)) {
+    close(directory);
+    sqlite_database_fail(database, "cannot resolve database directory");
+    return;
+  }
+  int size = snprintf(path, sizeof path, "%s/%s", real, name);
   if (size < 0 || (size_t)size >= sizeof path) {
     close(directory);
     sqlite_database_fail(database, "database path is too long");
     return;
+  }
+  /* A new database is private whatever the umask is, and SQLite copies its mode to the
+     journal files. No connection can hold a lock on an inode created just now. */
+  if (status != 0) {
+    int made = openat(directory, name,
+                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (made >= 0) {
+      close(made);
+    } else if (errno != EEXIST) {
+      close(directory);
+      sqlite_database_fail(database, "cannot create database file");
+      return;
+    }
   }
   int flags = (read_only ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE) |
               (create ? SQLITE_OPEN_CREATE : 0) | SQLITE_OPEN_NOMUTEX |
