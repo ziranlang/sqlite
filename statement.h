@@ -56,6 +56,7 @@ typedef struct sqlite3 {
   char *message;
   int error;
   struct sqlite3_stmt *first;
+  int blobs;
   int closing;
 } sqlite3;
 
@@ -117,6 +118,13 @@ static inline int sqlite3_open(const char *path, sqlite3 **out) {
   return sqlite3_open_v2(path, out, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL);
 }
 
+static inline void zsql_release_closed(sqlite3 *db) {
+  if (db->closing && !db->first && !db->blobs) {
+    free(db->message);
+    free(db);
+  }
+}
+
 static inline int zsql_close(sqlite3 *db, int op) {
   if (!db) {
     return SQLITE_OK;
@@ -124,11 +132,7 @@ static inline int zsql_close(sqlite3 *db, int op) {
   int rc = db->error ? SQLITE_OK : zsql_status(op, db->handle, 0);
   if (!rc) {
     db->closing = 1;
-    if (db->first) {
-      return rc;
-    }
-    free(db->message);
-    free(db);
+    zsql_release_closed(db);
   }
   return rc;
 }
@@ -247,10 +251,7 @@ static inline int sqlite3_finalize(sqlite3_stmt *s) {
     link = &(*link)->next;
   }
   *link = s->next;
-  if (db->closing && !db->first) {
-    free(db->message);
-    free(db);
-  }
+  zsql_release_closed(db);
   for (int j = 0; j < s->parameter_count; j++) {
     free(s->parameters[j]);
   }
@@ -307,14 +308,106 @@ static inline int sqlite3_bind_null(sqlite3_stmt *s, int i) {
   return zsql_status(ZSQL_NULL, s->handle, i);
 }
 
-static inline int sqlite3_bind_int64(sqlite3_stmt *s, int i, sqlite3_int64 x) {
+static inline zx_value zsql_encode_int64(sqlite3_int64 x) {
   unsigned char bytes[8];
   uint64_t bits = (uint64_t)x;
   for (int j = 0; j < 8; j++) {
     bytes[j] = (unsigned char)(bits & 255);
     bits >>= 8;
   }
-  return (int)zxv_as_number(zsql_send(ZSQL_INT64, s->handle, i, bytes, 8));
+  return zxv_bytes_from(bytes, 8);
+}
+
+static inline int sqlite3_bind_int64(sqlite3_stmt *s, int i, sqlite3_int64 x) {
+  return (int)zxv_as_number(zsql_call(ZSQL_INT64, s->handle, i, zsql_encode_int64(x)));
+}
+
+typedef struct sqlite3_blob {
+  zx_value handle;
+  sqlite3 *db;
+} sqlite3_blob;
+
+static inline int sqlite3_blob_open(sqlite3 *db, const char *schema, const char *table,
+                                    const char *column, sqlite3_int64 row, int flags,
+                                    sqlite3_blob **out) {
+  if (!out) {
+    return SQLITE_MISUSE;
+  }
+  *out = NULL;
+  if (!db || db->error || db->closing || !schema || !table || !column) {
+    return SQLITE_MISUSE;
+  }
+  sqlite3_blob *b = malloc(sizeof(sqlite3_blob));
+  if (!b) {
+    return SQLITE_NOMEM;
+  }
+  zx_value parts[4] = {zxv_bytes_from(schema, strlen(schema)),
+                       zxv_bytes_from(table, strlen(table)),
+                       zxv_bytes_from(column, strlen(column)), zsql_encode_int64(row)};
+  b->handle = zsql_call(ZSQL_BLOB_OPEN, db->handle, flags, zxv_array_from(parts, 4));
+  if (zxv_is_number(b->handle)) {
+    int rc = (int)zxv_as_number(b->handle);
+    free(b);
+    return rc;
+  }
+  b->db = db;
+  db->blobs++;
+  *out = b;
+  return SQLITE_OK;
+}
+
+static inline int sqlite3_blob_close(sqlite3_blob *b) {
+  if (!b) {
+    return SQLITE_OK;
+  }
+  int rc = zsql_status(ZSQL_BLOB_CLOSE, b->handle, 0);
+  b->db->blobs--;
+  zsql_release_closed(b->db);
+  free(b);
+  return rc;
+}
+
+static inline int sqlite3_blob_bytes(sqlite3_blob *b) {
+  return b ? zsql_status(ZSQL_BLOB_BYTES, b->handle, 0) : 0;
+}
+
+static inline int sqlite3_blob_reopen(sqlite3_blob *b, sqlite3_int64 row) {
+  if (!b) {
+    return SQLITE_MISUSE;
+  }
+  return (int)zxv_as_number(
+      zsql_call(ZSQL_BLOB_REOPEN, b->handle, 0, zsql_encode_int64(row)));
+}
+
+static inline int sqlite3_blob_read(sqlite3_blob *b, void *dst, int n, int offset) {
+  if (!b || (!dst && n > 0)) {
+    return SQLITE_MISUSE;
+  }
+  zx_value data = zsql_call(ZSQL_BLOB_READ, b->handle, offset, zxv_number(n));
+  if (zxv_is_number(data)) {
+    return (int)zxv_as_number(data);
+  }
+  if (zxv_length(data) != n) {
+    return SQLITE_ERROR;
+  }
+  for (int j = 0; j < n; j++) {
+    ((unsigned char *)dst)[j] = (unsigned char)zxv_as_number(zsql_item(data, j));
+  }
+  return SQLITE_OK;
+}
+
+static inline int sqlite3_blob_write(sqlite3_blob *b, const void *src, int n,
+                                     int offset) {
+  if (!b || (!src && n > 0)) {
+    return SQLITE_MISUSE;
+  }
+  /* Reject impossible ranges before copying any caller memory. */
+  if (n < 0 || offset < 0 || n > sqlite3_blob_bytes(b) - offset) {
+    return (int)zxv_as_number(
+        zsql_call(ZSQL_BLOB_WRITE, b->handle, offset, zxv_number(n)));
+  }
+  return (int)zxv_as_number(
+      zsql_send(ZSQL_BLOB_WRITE, b->handle, offset, n ? src : "", n));
 }
 
 static inline int sqlite3_bind_int(sqlite3_stmt *s, int i, int x) {

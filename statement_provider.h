@@ -93,6 +93,108 @@ static ZxValue statement_int64(ZxRuntime *r, sqlite3_int64 x) {
   return zx_numeric_array(r, ZX_TA_U8, bytes, 8);
 }
 
+static sqlite3_int64 statement_decode_int64(const char *data) {
+  uint64_t bits = 0;
+  for (int j = 7; j >= 0; j--) {
+    bits = (bits << 8) | ((const unsigned char *)data)[j];
+  }
+  return (sqlite3_int64)bits;
+}
+
+typedef struct {
+  sqlite3_blob *blob;
+} StatementBlob;
+
+static void blob_release(void *data) {
+  StatementBlob *item = data;
+  sqlite3_blob_close(item->blob);
+  free(item);
+}
+
+static const ZxClass c_blob = {"SQLiteBlob", blob_release, NULL};
+
+static ZxValue statement_blob_open(ZxRuntime *r, ZxValue parent, sqlite3 *conn,
+                                   int flags, ZxValue value) {
+  if (!conn || value.type != ZX_ARRAY || value.heap->length != 4) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  const char *parts[4];
+  for (int j = 0; j < 4; j++) {
+    ZxValue part = value.heap->items[j];
+    parts[j] = zx_byte_view(r, part);
+    if (!parts[j] || (j == 3 ? part.heap->length != 8
+                             : memchr(parts[j], 0, part.heap->length) != NULL)) {
+      return zx_number(SQLITE_MISUSE);
+    }
+  }
+  StatementBlob *item = malloc(sizeof *item);
+  if (!item) {
+    return zx_number(SQLITE_NOMEM);
+  }
+  int rc = sqlite3_blob_open(conn, parts[0], parts[1], parts[2],
+                             statement_decode_int64(parts[3]), flags, &item->blob);
+  if (rc) {
+    free(item);
+    return zx_number(rc);
+  }
+  return zx_userdata(r, &c_blob, item, parent);
+}
+
+static ZxValue statement_blob_call(ZxRuntime *r, int op, ZxValue handle, int offset,
+                                   ZxValue value) {
+  StatementBlob *item = zx_userdata_data(handle, &c_blob);
+  if (!item || !item->blob) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  sqlite3_blob *blob = item->blob;
+  if (op == ZSQL_BLOB_CLOSE) {
+    item->blob = NULL;
+    return zx_number(sqlite3_blob_close(blob));
+  }
+  if (op == ZSQL_BLOB_BYTES) {
+    return zx_number(sqlite3_blob_bytes(blob));
+  }
+  if (op == ZSQL_BLOB_REOPEN) {
+    const char *row = zx_byte_view(r, value);
+    if (!row || value.heap->length != 8) {
+      return zx_number(SQLITE_MISUSE);
+    }
+    return zx_number(sqlite3_blob_reopen(blob, statement_decode_int64(row)));
+  }
+  if (op == ZSQL_BLOB_WRITE && value.type == ZX_STRING) {
+    const char *data = zx_byte_view(r, value);
+    if (!data) {
+      return zx_number(SQLITE_MISUSE);
+    }
+    if (value.heap->length > INT_MAX) {
+      return zx_number(SQLITE_TOOBIG);
+    }
+    return zx_number(sqlite3_blob_write(blob, data, (int)value.heap->length, offset));
+  }
+  if (!statement_integer(value)) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  int n = (int)value.number;
+  if (n < 0 || offset < 0 || n > sqlite3_blob_bytes(blob) - offset) {
+    /* Let SQLite set the connection error or report an aborted handle without
+     * allocating a buffer for an invalid range. */
+    char unused;
+    return zx_number(op == ZSQL_BLOB_READ ? sqlite3_blob_read(blob, &unused, n, offset)
+                                          : sqlite3_blob_write(blob, &unused, n, offset));
+  }
+  if (op != ZSQL_BLOB_READ) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  void *data = malloc(n ? (size_t)n : 1);
+  if (!data) {
+    return zx_number(SQLITE_NOMEM);
+  }
+  int rc = sqlite3_blob_read(blob, data, n, offset);
+  ZxValue result = rc ? zx_number(rc) : zx_numeric_array(r, ZX_TA_U8, data, (size_t)n);
+  free(data);
+  return result;
+}
+
 static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
                               size_t count) {
   (void)self;
@@ -111,6 +213,12 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
   Statement *holder = zx_userdata_data(args[1], &c_statement);
   sqlite3 *conn = db ? db->connection : NULL;
   sqlite3_stmt *s = holder ? holder->stmt : NULL;
+  if (op == ZSQL_BLOB_OPEN) {
+    return statement_blob_open(r, args[1], conn, i, value);
+  }
+  if (op >= ZSQL_BLOB_BYTES && op <= ZSQL_BLOB_CLOSE) {
+    return statement_blob_call(r, op, args[1], i, value);
+  }
   int connection_op =
       op <= ZSQL_PREPARE || (op >= ZSQL_GET_AUTOCOMMIT && op <= ZSQL_CLOSE_V2);
   if (op != ZSQL_OPEN && (connection_op ? !conn : !s)) {
@@ -141,11 +249,7 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
       if (n != 8) {
         return zx_number(SQLITE_MISUSE);
       }
-      uint64_t bits = 0;
-      for (int j = 7; j >= 0; j--) {
-        bits = (bits << 8) | ((const unsigned char *)data)[j];
-      }
-      return zx_number(sqlite3_bind_int64(s, i, (sqlite3_int64)bits));
+      return zx_number(sqlite3_bind_int64(s, i, statement_decode_int64(data)));
     }
     char *text = malloc(n + 1);
     if (!text) {

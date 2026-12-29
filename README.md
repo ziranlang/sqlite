@@ -100,6 +100,14 @@ the SQLite C calls. Free expanded SQL with `sqlite3_free`. Finalize every
 statement, including those still running when `sqlite3_close_v2` returns.
 Row IDs and 64-bit change counters cross ZX as eight bytes to preserve precision.
 
+Use `sqlite3_blob_open` on the same connection to access a BLOB or TEXT column
+by row ID. `sqlite3_blob_bytes` reports its fixed size. `sqlite3_blob_read` and
+`sqlite3_blob_write` transfer a byte range at a zero-based offset. Reserve space
+with `zeroblob` before writing. `sqlite3_blob_reopen` selects another row in
+the same column. Always call `sqlite3_blob_close`, even after a failed reopen,
+and check its result for implicit commit errors. The provider uses SQLite’s
+incremental I/O directly, preserving transaction and row expiration behavior.
+
 Run `python3 tests/statement.py` here to exercise the same C caller against
 native SQLite and the registered ZX provider, then check permission failures,
 invalid requests and stale handles directly on the provider.

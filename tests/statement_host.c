@@ -10,7 +10,7 @@ static ZxValue request(ZxRuntime *r, int op, ZxValue handle, int i, ZxValue payl
 static void check_file(ZxRuntime *r, const char *path) {
   sqlite3 *fixture = NULL;
   assert(sqlite3_open(path, &fixture) == SQLITE_OK);
-  assert(sqlite3_exec(fixture, "create table logs(id); insert into logs values(7)",
+  assert(sqlite3_exec(fixture, "create table logs(id); insert into logs values(zeroblob(4))",
                       NULL, NULL, NULL) == SQLITE_OK);
   assert(!sqlite3_close(fixture));
   ZxValue name = zx_byte_string(r, path, strlen(path));
@@ -20,6 +20,24 @@ static void check_file(ZxRuntime *r, const char *path) {
   assert(zx_userdata_data(db, &c_connection));
   assert(request(r, ZSQL_STEP, db, 0, zx_void()).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_PREPARE, db, 0, zx_number(1)).number == SQLITE_MISUSE);
+  ZxValue parts[] = {zx_byte_string(r, "main", 4), zx_byte_string(r, "logs", 4),
+                     zx_byte_string(r, "id", 2),
+                     zx_byte_string(r, "\1\0\0\0\0\0\0\0", 8)};
+  ZxValue info = zx_array(r, parts, 4);
+  assert(request(r, ZSQL_BLOB_OPEN, db, 1, info).number == SQLITE_READONLY);
+  ZxValue blob = request(r, ZSQL_BLOB_OPEN, db, 0, info);
+  assert(zx_userdata_data(blob, &c_blob));
+  assert(request(r, ZSQL_BLOB_READ, blob, INT_MAX, zx_number(INT_MAX)).number ==
+         SQLITE_ERROR);
+  assert(request(r, ZSQL_BLOB_WRITE, blob, 0, zx_number(1)).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_BLOB_REOPEN, blob, 0, parts[0]).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_BLOB_BYTES, db, 0, zx_void()).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_FINALIZE, blob, 0, zx_void()).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_BLOB_CLOSE, blob, 0, zx_void()).number == SQLITE_OK);
+  assert(request(r, ZSQL_BLOB_CLOSE, blob, 0, zx_void()).number == SQLITE_MISUSE);
+  parts[2] = zx_byte_string(r, "id\0bad", 6);
+  assert(request(r, ZSQL_BLOB_OPEN, db, 0, zx_array(r, parts, 4)).number ==
+         SQLITE_MISUSE);
   const char *sql = "delete from logs";
   ZxValue reply = request(r, ZSQL_PREPARE, db, 0, zx_byte_string(r, sql, strlen(sql)));
   ZxValue stmt = zx_get(r, reply, zx_number(1));

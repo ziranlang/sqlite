@@ -70,7 +70,52 @@ static void connection_state(void) {
   assert(!sqlite3_finalize(s));
 }
 
+static void incremental_blobs(void) {
+  sqlite3 *db = NULL;
+  sqlite3_blob *b = NULL;
+  sqlite3_stmt *s = NULL;
+  char data[5] = "abcd";
+  assert(!sqlite3_open(":memory:", &db));
+  assert(!sqlite3_exec(db, "create table t(x); insert into t(rowid,x) values"
+                           "(9007199254740993,zeroblob(5)),(-2,'abc'),(3,NULL);begin",
+                       NULL, NULL, NULL));
+  assert(sqlite3_blob_open(db, "main", "t", "x", 3, 0, &b) == SQLITE_ERROR && !b);
+  assert(!sqlite3_blob_open(db, "main", "t", "x", 9007199254740993LL, 1, &b));
+  assert(sqlite3_close(db) == SQLITE_BUSY);
+  assert(sqlite3_blob_bytes(b) == 5);
+  assert(!sqlite3_blob_write(b, "\377\0x", 3, 2));
+  assert(sqlite3_blob_write(b, "xx", 2, 4) == SQLITE_ERROR);
+  assert(sqlite3_blob_read(b, data, 1, -1) == SQLITE_ERROR && data[0] == 'a');
+  assert(!sqlite3_blob_read(b, data, 0, 5));
+  assert(!sqlite3_blob_read(b, data + 1, 3, 2) && !memcmp(data, "a\377\0x", 4));
+  assert(!sqlite3_blob_reopen(b, -2) && sqlite3_blob_bytes(b) == 3);
+  assert(!sqlite3_blob_write(b, "z", 1, 0));
+  assert(!sqlite3_blob_close(b) && !sqlite3_get_autocommit(db));
+  assert(!sqlite3_exec(db, "rollback", NULL, NULL, NULL));
+  assert(!sqlite3_blob_open(db, "main", "t", "x", -2, 0, &b));
+  assert(!sqlite3_blob_read(b, data, 3, 0) && !memcmp(data, "abc", 3));
+  assert(sqlite3_blob_write(b, "z", 1, 0) == SQLITE_READONLY);
+  assert(sqlite3_blob_reopen(b, 42) == SQLITE_ERROR);
+  assert(sqlite3_blob_bytes(b) == 0);
+  assert(sqlite3_blob_read(b, data, 1, 0) == SQLITE_ABORT);
+  assert(!sqlite3_blob_close(b) && !sqlite3_blob_close(NULL));
+  assert(!sqlite3_blob_open(db, "main", "t", "x", -2, 1, &b));
+  assert(!sqlite3_exec(db, "update t set x='xyz' where rowid=-2", NULL, NULL, NULL));
+  assert(sqlite3_blob_read(b, data, 1, 0) == SQLITE_ABORT);
+  assert(!sqlite3_blob_close(b));
+  assert(!sqlite3_blob_open(db, "main", "t", "x", -2, 1, &b));
+  assert(!sqlite3_blob_write(b, "q", 1, 1));
+  assert(!sqlite3_blob_close(b));
+  assert(!sqlite3_blob_open(db, "main", "t", "x", -2, 0, &b));
+  assert(!sqlite3_prepare_v2(db, "select 1", -1, &s, NULL));
+  assert(!sqlite3_close_v2(db));
+  assert(!sqlite3_finalize(s));
+  assert(!sqlite3_blob_read(b, data, 3, 0) && !memcmp(data, "xqz", 3));
+  assert(!sqlite3_blob_close(b));
+}
+
 int main(void) {
+  incremental_blobs();
   connection_state();
   sqlite3 *db = NULL;
   sqlite3_stmt *s = NULL;

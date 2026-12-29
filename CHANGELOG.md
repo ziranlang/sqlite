@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read and write SQLite BLOBs incrementally from C99 on ZX.
+
 - Inspect SQLite transactions, exact row IDs, change counts and prepared statements from C99 on ZX.
 
 - Support SQLite string comparisons, LIKE, GLOB, SQL completion and keyword lookup in portable C99.
