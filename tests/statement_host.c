@@ -28,6 +28,8 @@ static void check_values(ZxRuntime *r) {
   assert(request(r, ZSQL_SET_LAST_INSERT_ROWID, db, 0, zx_byte_string(r, "x", 1)).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_BIND_ZEROBLOB64, stmt, 1, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_DB_STATUS, db, 1, empty).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_STATUS, empty, 0, db).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_STATUS64, empty, 0, zx_number(1.5)).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_INTERRUPT, stmt, 0, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_VALUE_FREE, first, 0, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_VALUE_INT, first, 0, empty).number == 11);

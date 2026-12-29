@@ -134,6 +134,12 @@ the SQLite C calls. Free expanded SQL with `sqlite3_free`. Finalize every
 statement, including those still running when `sqlite3_close_v2` returns.
 Row IDs and 64-bit change counters cross ZX as eight bytes to preserve precision.
 
+The provider forwards `sqlite3_memory_used`, `sqlite3_memory_highwater`,
+`sqlite3_release_memory`, `sqlite3_status` and `sqlite3_status64` to the linked
+SQLite engine. Counters and peak resets apply to the whole engine, including
+other connections. They exclude ZX allocations. Builds with memory tracking
+disabled can report zero. The 64-bit results reuse the row ID byte encoding.
+
 Use `sqlite3_txn_state` and `sqlite3_db_readonly` for schema state and
 `sqlite3_db_status` for connection counters. `sqlite3_db_cacheflush` and
 `sqlite3_db_release_memory` act on that connection. `sqlite3_interrupt` can

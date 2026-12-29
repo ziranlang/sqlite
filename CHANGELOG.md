@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inspect SQLite engine memory usage, reset peak counters and request memory release from C99 on ZX.
+
 - Select rows for UPDATE and DELETE with ORDER BY, LIMIT and OFFSET in the extended Linux build.
 
 - Save and restore in-memory SQLite database images from portable C99 on ZX. Deny ATTACH safely when the authorizer has no connection context.

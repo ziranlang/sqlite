@@ -9,6 +9,16 @@
 #define SQLITE_TXN_NONE 0
 #define SQLITE_TXN_READ 1
 #define SQLITE_TXN_WRITE 2
+#define SQLITE_STATUS_MEMORY_USED 0
+#define SQLITE_STATUS_PAGECACHE_USED 1
+#define SQLITE_STATUS_PAGECACHE_OVERFLOW 2
+#define SQLITE_STATUS_SCRATCH_USED 3
+#define SQLITE_STATUS_SCRATCH_OVERFLOW 4
+#define SQLITE_STATUS_MALLOC_SIZE 5
+#define SQLITE_STATUS_PARSER_STACK 6
+#define SQLITE_STATUS_PAGECACHE_SIZE 7
+#define SQLITE_STATUS_SCRATCH_SIZE 8
+#define SQLITE_STATUS_MALLOC_COUNT 9
 #define SQLITE_DBSTATUS_LOOKASIDE_USED 0
 #define SQLITE_DBSTATUS_CACHE_USED 1
 #define SQLITE_DBSTATUS_SCHEMA_USED 2
@@ -948,6 +958,40 @@ static inline sqlite3_int64 zsql_decode_int64(zx_value bytes) {
     bits = (bits << 8) | (unsigned int)zxv_as_number(zsql_item(bytes, j));
   }
   return (sqlite3_int64)bits;
+}
+
+static inline sqlite3_int64 sqlite3_memory_used(void) {
+  return zsql_decode_int64(zsql_call(ZSQL_MEMORY_USED, zxv_null(), 0, zxv_null()));
+}
+
+static inline sqlite3_int64 sqlite3_memory_highwater(int reset) {
+  return zsql_decode_int64(
+      zsql_call(ZSQL_MEMORY_HIGHWATER, zxv_null(), reset, zxv_null()));
+}
+
+static inline int sqlite3_release_memory(int bytes) {
+  return zsql_status(ZSQL_RELEASE_MEMORY, zxv_null(), bytes);
+}
+
+static inline int sqlite3_status(int op, int *current, int *high, int reset) {
+  zx_value reply = zsql_call(ZSQL_STATUS, zxv_null(), op, zxv_number(reset));
+  if (zxv_is_number(reply)) {
+    return (int)zxv_as_number(reply);
+  }
+  *current = (int)zxv_as_number(zsql_item(reply, 0));
+  *high = (int)zxv_as_number(zsql_item(reply, 1));
+  return SQLITE_OK;
+}
+
+static inline int sqlite3_status64(int op, sqlite3_int64 *current, sqlite3_int64 *high,
+                                   int reset) {
+  zx_value reply = zsql_call(ZSQL_STATUS64, zxv_null(), op, zxv_number(reset));
+  if (zxv_is_number(reply)) {
+    return (int)zxv_as_number(reply);
+  }
+  *current = zsql_decode_int64(zsql_item(reply, 0));
+  *high = zsql_decode_int64(zsql_item(reply, 1));
+  return SQLITE_OK;
 }
 
 static inline sqlite3_value *sqlite3_column_value(sqlite3_stmt *s, int i) {

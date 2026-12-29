@@ -543,6 +543,35 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     return statement_value_call(r, op, args[1]);
   }
   switch (op) {
+  case ZSQL_MEMORY_USED:
+    return statement_int64(r, sqlite3_memory_used());
+  case ZSQL_MEMORY_HIGHWATER:
+    return statement_int64(r, sqlite3_memory_highwater(i));
+  case ZSQL_RELEASE_MEMORY:
+    return zx_number(sqlite3_release_memory(i));
+  case ZSQL_STATUS:
+  case ZSQL_STATUS64: {
+    if (!statement_integer(value)) {
+      return zx_number(SQLITE_MISUSE);
+    }
+    int reset = value.number != 0;
+    if (op == ZSQL_STATUS64) {
+      sqlite3_int64 current = 0, high = 0;
+      int rc = sqlite3_status64(i, &current, &high, reset);
+      if (rc) {
+        return zx_number(rc);
+      }
+      ZxValue parts[] = {statement_int64(r, current), statement_int64(r, high)};
+      return zx_array(r, parts, 2);
+    }
+    int current = 0, high = 0;
+    int rc = sqlite3_status(i, &current, &high, reset);
+    if (rc) {
+      return zx_number(rc);
+    }
+    ZxValue parts[] = {zx_number(current), zx_number(high)};
+    return zx_array(r, parts, 2);
+  }
   case ZSQL_LIBVERSION:
     return zx_utf8(r, sqlite3_libversion());
   case ZSQL_LIBVERSION_NUMBER:

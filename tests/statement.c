@@ -9,11 +9,34 @@ static int row(void *p, int n, char **values, char **names) {
   return 0;
 }
 
+static void engine_counters(void) {
+  sqlite3_int64 current = -1, peak = -1;
+  int used = -1, high = -1;
+  assert(!sqlite3_status64(SQLITE_STATUS_MEMORY_USED, &current, &peak, 0));
+  assert(current >= 0 && peak >= current);
+  assert(current == sqlite3_memory_used() && peak == sqlite3_memory_highwater(0));
+  assert(!sqlite3_status(SQLITE_STATUS_MEMORY_USED, &used, &high, 1));
+  assert(used == current && high == peak && sqlite3_memory_highwater(0) == current);
+  assert(sqlite3_memory_highwater(1) == current);
+  for (int op = SQLITE_STATUS_MEMORY_USED; op <= SQLITE_STATUS_MALLOC_COUNT; op++) {
+    assert(!sqlite3_status(op, &used, &high, 0));
+    assert(!sqlite3_status64(op, &current, &peak, 1));
+    assert(used == current && high == peak);
+  }
+  used = high = -7;
+  current = peak = -9;
+  assert(sqlite3_status(-1, &used, &high, 0) == SQLITE_MISUSE);
+  assert(sqlite3_status64(10, &current, &peak, 1) == SQLITE_MISUSE);
+  assert(used == -7 && high == -7 && current == -9 && peak == -9);
+  assert(sqlite3_release_memory(4096) >= 0);
+}
+
 static void engine_info(void) {
   sqlite3 *db = NULL;
   sqlite3_stmt *s = NULL;
   assert(!sqlite3_open(":memory:", &db));
   assert(!sqlite3_system_errno(db));
+  engine_counters();
   const char *main_name = sqlite3_db_name(db, 0);
   assert(main_name && !strcmp(main_name, "main"));
   assert(!sqlite3_db_name(db, -1) && !sqlite3_db_name(db, 2147483647));
