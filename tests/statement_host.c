@@ -14,6 +14,11 @@ static void check_values(ZxRuntime *r) {
   const char *sql = "select 11, 22 union all select 33, 44";
   ZxValue reply = request(r, ZSQL_PREPARE, db, 0, zx_byte_string(r, sql, strlen(sql)));
   ZxValue stmt = zx_get(r, reply, zx_number(1));
+  assert(request(r, ZSQL_SYSTEM_ERRNO, stmt, 0, empty).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_MESSAGE16, stmt, 0, empty).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_DB_NAME, stmt, 0, empty).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_COMPILEOPTION_USED, empty, 0, db).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_COMPLETE16, empty, 0, zx_byte_string(r, "a", 1)).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_COLUMN_VALUE, stmt, 0, empty).number == SQLITE_RANGE);
   assert(request(r, ZSQL_STEP, stmt, 0, empty).number == SQLITE_ROW);
   assert(request(r, ZSQL_COLUMN_VALUE, stmt, 2, empty).number == SQLITE_RANGE);

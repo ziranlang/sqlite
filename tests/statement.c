@@ -9,6 +9,68 @@ static int row(void *p, int n, char **values, char **names) {
   return 0;
 }
 
+static void engine_info(void) {
+  sqlite3 *db = NULL;
+  sqlite3_stmt *s = NULL;
+  assert(!sqlite3_open(":memory:", &db));
+  assert(!sqlite3_system_errno(db));
+  const char *main_name = sqlite3_db_name(db, 0);
+  assert(main_name && !strcmp(main_name, "main"));
+  assert(!sqlite3_db_name(db, -1) && !sqlite3_db_name(db, 2147483647));
+  assert(!sqlite3_exec(db, "create temp table t(x)", NULL, NULL, NULL));
+  assert(!strcmp(sqlite3_db_name(db, 1), "temp") && !strcmp(main_name, "main"));
+  const char *version = sqlite3_libversion();
+  const char *source = sqlite3_sourceid();
+  assert(!sqlite3_prepare_v2(db, "select sqlite_version(),sqlite_source_id()", -1, &s, NULL));
+  assert(sqlite3_step(s) == SQLITE_ROW);
+  assert(!strcmp(version, (const char *)sqlite3_column_text(s, 0)));
+  assert(!strcmp(source, (const char *)sqlite3_column_text(s, 1)));
+  assert(!sqlite3_finalize(s));
+  int number = 0;
+  const char *p = version;
+  for (int part = 0; part < 3; part++) {
+    int component = 0;
+    while (*p >= '0' && *p <= '9') {
+      component = component * 10 + *p++ - '0';
+    }
+    number = number * 1000 + component;
+    if (part != 2) assert(*p++ == '.');
+  }
+  assert(sqlite3_libversion_number() == number);
+  assert(!sqlite3_compileoption_get(-1));
+  assert(!sqlite3_compileoption_used("ZIRAN_UNKNOWN_OPTION"));
+  const char *first = sqlite3_compileoption_get(0);
+  assert(first && sqlite3_compileoption_used(first));
+  assert(sqlite3_compileoption_used("SQLITE_THREADSAFE"));
+  int found = 0;
+  for (int i = 0; ; i++) {
+    const char *opt = sqlite3_compileoption_get(i);
+    if (!opt) break;
+    assert(sqlite3_compileoption_used(opt));
+    if (!strncmp(opt, "THREADSAFE=", 11)) {
+      found = 1;
+      assert(sqlite3_threadsafe() == opt[11] - '0');
+    }
+  }
+  assert(found && !strcmp(first, sqlite3_compileoption_get(0)));
+  unsigned short sql[] = {'s','e','l','e','c','t',' ',39,0x3bb,39,';',0};
+  assert(sqlite3_complete16(sql) == 1);
+  sql[10] = 0;
+  assert(sqlite3_complete16(sql) == 0);
+  assert(sqlite3_exec(db, "select λ", NULL, NULL, NULL) == SQLITE_ERROR);
+  const unsigned short *msg = sqlite3_errmsg16(db);
+  assert(msg);
+  while (*msg && *msg != 0x3bb) msg++;
+  assert(*msg == 0x3bb);
+  assert(!sqlite3_close(db));
+#ifndef NATIVE_REFERENCE
+  assert(sqlite3_open("relative", &db) == SQLITE_CANTOPEN);
+  msg = sqlite3_errmsg16(db);
+  assert(msg && msg[0] == 'u' && msg[1] == 'n');
+  assert(!sqlite3_close(db));
+#endif
+}
+
 static void connection_state(void) {
   sqlite3 *db = NULL;
   sqlite3_stmt *s = NULL, *other = NULL;
@@ -393,6 +455,7 @@ static void result_tables(void) {
 }
 
 int main(void) {
+  engine_info();
   database_status();
   result_tables();
   utf16_statements();

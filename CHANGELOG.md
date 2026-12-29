@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inspect SQLite versions, build options, schema names and system errors, and read UTF-16 diagnostics on ZX.
+
 - Build a verified SQLite 3.50.4 Linux library with full-text search, spatial indexes and inspection tables.
 
 - Match text with UTF-8 REGEXP patterns and compare names with soundex() in SQL.

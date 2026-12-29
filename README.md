@@ -116,6 +116,15 @@ pointers. Use `sqlite3_open(":memory:", &db)` for writes. File connections
 require `sqlite3_open_v2` with `SQLITE_OPEN_READONLY`, a checked absolute path
 and a null VFS. SQL cannot attach databases or redirect temporary storage.
 
+Use `sqlite3_libversion`, `sqlite3_libversion_number`, `sqlite3_sourceid`,
+`sqlite3_threadsafe` and `sqlite3_compileoption_get` or `sqlite3_compileoption_used`
+to inspect the engine linked to the host. The version and option strings remain
+valid for the lifetime of the image. `sqlite3_db_name` requires SQLite 3.39 or
+newer and returns a connection-owned schema name. `sqlite3_system_errno` reads
+the connection’s last system error. `sqlite3_complete16` tests a terminated
+UTF-16 statement and `sqlite3_errmsg16` returns a borrowed UTF-16 diagnostic.
+Copy the message before calling SQLite again on the same connection.
+
 `sqlite3_prepare_v3` accepts zero or combinations of `SQLITE_PREPARE_PERSISTENT`,
 `SQLITE_PREPARE_NORMALIZE` and `SQLITE_PREPARE_NO_VTAB`. Inspect parameters,
 statement activity, execution counters, declared column types and SQL through

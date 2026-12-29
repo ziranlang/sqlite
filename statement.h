@@ -75,9 +75,17 @@ typedef void (*sqlite3_destructor_type)(void *);
 typedef long long sqlite3_int64;
 typedef unsigned long long sqlite3_uint64;
 
+typedef struct ZsqlName {
+  int index;
+  char *text;
+  struct ZsqlName *next;
+} ZsqlName;
+
 typedef struct sqlite3 {
   zx_value handle;
   char *message;
+  unsigned short *message16;
+  ZsqlName *schemas;
   int error;
   struct sqlite3_stmt *first;
   int blobs;
@@ -122,7 +130,8 @@ static inline zx_value zsql_send(int op, zx_value h, int i, const void *p, int n
   size_t len = 0;
   if (n >= 0) {
     len = (size_t)n;
-  } else if (op == ZSQL_PREPARE16 || op == ZSQL_PREPARE16_LEGACY || op == ZSQL_TEXT16) {
+  } else if (op == ZSQL_PREPARE16 || op == ZSQL_PREPARE16_LEGACY ||
+             op == ZSQL_TEXT16 || op == ZSQL_COMPLETE16) {
     const unsigned char *bytes = p;
     while (bytes[len] || bytes[len + 1]) {
       len += 2;
@@ -134,6 +143,78 @@ static inline zx_value zsql_send(int op, zx_value h, int i, const void *p, int n
     return zxv_number(SQLITE_TOOBIG);
   }
   return zsql_call(op, h, i, zxv_bytes_from(p, len));
+}
+
+/* Only successful lookups occupy space. Engine options are static and the
+ * provider forbids ATTACH, so existing schema names also stay valid. */
+static inline const char *zsql_name(ZsqlName **names, int op, zx_value h, int i) {
+  for (ZsqlName *p = *names; p; p = p->next) {
+    if (p->index == i) {
+      return p->text;
+    }
+  }
+  zx_value value = zsql_call(op, h, i, zxv_null());
+  if (!zxv_is_string(value)) {
+    return NULL;
+  }
+  ZsqlName *entry = malloc(sizeof(ZsqlName));
+  if (!entry) {
+    return NULL;
+  }
+  entry->text = zxv_utf8(value);
+  if (!entry->text) {
+    free(entry);
+    return NULL;
+  }
+  entry->index = i;
+  entry->next = *names;
+  *names = entry;
+  return entry->text;
+}
+
+static inline const char *sqlite3_libversion(void) {
+  static char *version;
+  if (!version) {
+    version = zxv_utf8(zsql_call(ZSQL_LIBVERSION, zxv_null(), 0, zxv_null()));
+  }
+  return version;
+}
+
+static inline int sqlite3_libversion_number(void) {
+  return zsql_status(ZSQL_LIBVERSION_NUMBER, zxv_null(), 0);
+}
+
+static inline const char *sqlite3_sourceid(void) {
+  static char *id;
+  if (!id) {
+    id = zxv_utf8(zsql_call(ZSQL_SOURCEID, zxv_null(), 0, zxv_null()));
+  }
+  return id;
+}
+
+static inline int sqlite3_threadsafe(void) {
+  return zsql_status(ZSQL_THREADSAFE, zxv_null(), 0);
+}
+
+static inline const char *sqlite3_compileoption_get(int i) {
+  static ZsqlName *options;
+  return zsql_name(&options, ZSQL_COMPILEOPTION_GET, zxv_null(), i);
+}
+
+static inline int sqlite3_compileoption_used(const char *name) {
+  return (int)zxv_as_number(zsql_send(ZSQL_COMPILEOPTION_USED, zxv_null(), 0, name, -1));
+}
+
+static inline int sqlite3_complete16(const void *sql) {
+  return (int)zxv_as_number(zsql_send(ZSQL_COMPLETE16, zxv_null(), 0, sql, -1));
+}
+
+static inline const char *sqlite3_db_name(sqlite3 *db, int i) {
+  return zsql_name(&db->schemas, ZSQL_DB_NAME, db->handle, i);
+}
+
+static inline int sqlite3_system_errno(sqlite3 *db) {
+  return zsql_status(ZSQL_SYSTEM_ERRNO, db->handle, 0);
 }
 
 static inline int sqlite3_open_v2(const char *path, sqlite3 **out, int flags,
@@ -163,6 +244,13 @@ static inline int sqlite3_open(const char *path, sqlite3 **out) {
 
 static inline void zsql_release_closed(sqlite3 *db) {
   if (db->closing && !db->first && !db->blobs) {
+    while (db->schemas) {
+      ZsqlName *entry = db->schemas;
+      db->schemas = entry->next;
+      free(entry->text);
+      free(entry);
+    }
+    free(db->message16);
     free(db->message);
     free(db);
   }
@@ -267,6 +355,38 @@ static inline const char *sqlite3_errmsg(sqlite3 *db) {
   free(db->message);
   db->message = zxv_utf8(zsql_call(ZSQL_MESSAGE, db->handle, 0, zxv_null()));
   return db->message;
+}
+
+static inline const void *sqlite3_errmsg16(sqlite3 *db) {
+  static const unsigned short oom[] = {'o','u','t',' ','o','f',' ','m','e','m','o','r','y',0};
+  if (!db) {
+    return oom;
+  }
+  free(db->message16);
+  db->message16 = NULL;
+  zx_value data = db->error ? zxv_number(db->error)
+                            : zsql_call(ZSQL_MESSAGE16, db->handle, 0, zxv_null());
+  if (zxv_is_number(data)) {
+    /* Failed opens and busy backup destinations have only an ASCII errstr. */
+    const char *msg = sqlite3_errstr((int)zxv_as_number(data));
+    if (!msg) return oom;
+    size_t n = strlen(msg);
+    db->message16 = calloc(n + 1, sizeof(unsigned short));
+    if (db->message16) {
+      for (size_t i = 0; i < n; i++) {
+        db->message16[i] = (unsigned char)msg[i];
+      }
+    }
+  } else if (zxv_truth(data)) {
+    size_t n = zxv_length(data);
+    db->message16 = calloc(n + 2, 1);
+    if (db->message16) {
+      for (size_t i = 0; i < n; i++) {
+        ((unsigned char *)db->message16)[i] = (unsigned char)zxv_as_number(zsql_item(data, i));
+      }
+    }
+  }
+  return db->message16 ? db->message16 : oom;
 }
 
 static inline int zsql_prepare(int op, sqlite3 *db, const char *sql, int n,
