@@ -194,6 +194,37 @@ static void check_images(ZxRuntime *r, ZxValue file) {
   assert(request(r, ZSQL_SERIALIZE, db, 0, main_name).number == SQLITE_MISUSE);
 }
 
+/* Only the host can supply a writable file connection. Pin an older snapshot
+ * so a FULL checkpoint reports partial progress even with SQLITE_BUSY. */
+static void check_wal(ZxRuntime *r, const char *path) {
+  StatementConnection *owner = calloc(1, sizeof *owner);
+  assert(owner);
+  owner->references = 1;
+  assert(!sqlite3_open(path, &owner->db.connection));
+  owner->db.state = SQLITE_DATABASE_READY;
+  sqlite3 *writer = owner->db.connection, *reader = NULL;
+  ZxValue db = zx_userdata(r, &c_connection, owner, zx_void());
+  ZxValue schema = zx_byte_string(r, "main", 4);
+  assert(!request(r, ZSQL_WAL_AUTOCHECKPOINT, db, 0, zx_void()).number);
+  assert(!sqlite3_exec(writer, "PRAGMA journal_mode=WAL; INSERT INTO logs VALUES(1)",
+                       NULL, NULL, NULL));
+  assert(!sqlite3_open(path, &reader));
+  assert(!sqlite3_exec(reader, "BEGIN; SELECT * FROM logs", NULL, NULL, NULL));
+  assert(!sqlite3_exec(writer, "INSERT INTO logs VALUES(2)", NULL, NULL, NULL));
+  ZxValue reply = request(r, ZSQL_WAL_CHECKPOINT_V2, db, SQLITE_CHECKPOINT_FULL, schema);
+  assert(zx_get(r, reply, zx_number(0)).number == SQLITE_BUSY);
+  int log = (int)zx_get(r, reply, zx_number(1)).number;
+  int done = (int)zx_get(r, reply, zx_number(2)).number;
+  assert(log > done && done > 0);
+  assert(!sqlite3_close(reader));
+  assert(!request(r, ZSQL_WAL_CHECKPOINT, db, 0, schema).number);
+  reply = request(r, ZSQL_WAL_CHECKPOINT_V2, db, SQLITE_CHECKPOINT_TRUNCATE, schema);
+  assert(zx_get(r, reply, zx_number(0)).number == SQLITE_OK);
+  assert(zx_get(r, reply, zx_number(1)).number == 0);
+  assert(zx_get(r, reply, zx_number(2)).number == 0);
+  assert(!request(r, ZSQL_CLOSE, db, 0, zx_void()).number);
+}
+
 static void check_file(ZxRuntime *r, const char *path) {
   sqlite3 *fixture = NULL;
   assert(sqlite3_open(path, &fixture) == SQLITE_OK);
@@ -262,6 +293,7 @@ int main(int argc, char **argv) {
   zx_start(&r);
   check_values(&r);
   check_file(&r, argv[2]);
+  check_wal(&r, argv[2]);
   unfinished_backup(&r);
   zx_dispose(&r);
   return 0;

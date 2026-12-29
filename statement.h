@@ -15,6 +15,10 @@
 #define SQLITE_SCANSTAT_COMPLEX 1
 #define SQLITE_ABORT 4
 #define SQLITE_INTERRUPT 9
+#define SQLITE_CHECKPOINT_PASSIVE 0
+#define SQLITE_CHECKPOINT_FULL 1
+#define SQLITE_CHECKPOINT_RESTART 2
+#define SQLITE_CHECKPOINT_TRUNCATE 3
 #define SQLITE_TXN_NONE 0
 #define SQLITE_TXN_READ 1
 #define SQLITE_TXN_WRITE 2
@@ -586,6 +590,31 @@ static inline int sqlite3_backup_finish(sqlite3_backup *b) {
 
 static inline int sqlite3_sleep(int ms) {
   return zsql_status(ZSQL_SLEEP, zxv_null(), ms);
+}
+
+static inline int sqlite3_wal_autocheckpoint(sqlite3 *db, int pages) {
+  return zsql_status(ZSQL_WAL_AUTOCHECKPOINT, db->handle, pages);
+}
+
+static inline int sqlite3_wal_checkpoint(sqlite3 *db, const char *schema) {
+  return (int)zxv_as_number(zsql_send(ZSQL_WAL_CHECKPOINT, db->handle, 0,
+                                      schema ? schema : "", -1));
+}
+
+static inline int sqlite3_wal_checkpoint_v2(sqlite3 *db, const char *schema, int mode,
+                                             int *log, int *checkpointed) {
+  zx_value reply = zsql_send(ZSQL_WAL_CHECKPOINT_V2, db->handle, mode,
+                             schema ? schema : "", -1);
+  if (zxv_is_number(reply)) {
+    return (int)zxv_as_number(reply);
+  }
+  if (log) {
+    *log = (int)zxv_as_number(zsql_item(reply, 1));
+  }
+  if (checkpointed) {
+    *checkpointed = (int)zxv_as_number(zsql_item(reply, 2));
+  }
+  return (int)zxv_as_number(zsql_item(reply, 0));
 }
 
 static inline int sqlite3_busy_timeout(sqlite3 *db, int ms) {

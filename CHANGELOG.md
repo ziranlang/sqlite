@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run SQLite WAL checkpoints, read frame counts and configure automatic checkpoints from C99 on ZX.
+
 - Read SQLite table column types, collations and constraints from C99 on ZX.
 
 - Attach named C99 client data to SQLite connections and release it on replacement, removal or close.

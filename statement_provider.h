@@ -774,7 +774,9 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
   int bind16 = op == ZSQL_TEXT16 || op == ZSQL_TEXT16LE || op == ZSQL_TEXT16BE;
   int prepare = op == ZSQL_PREPARE || op == ZSQL_PREPARE_LEGACY;
   int global_text = op == ZSQL_COMPILEOPTION_USED || op == ZSQL_COMPLETE16;
-  int connection_op = prepare16 || op <= ZSQL_PREPARE ||
+  int checkpoint = op == ZSQL_WAL_CHECKPOINT || op == ZSQL_WAL_CHECKPOINT_V2;
+  int connection_op = checkpoint || op == ZSQL_WAL_AUTOCHECKPOINT ||
+                      prepare16 || op <= ZSQL_PREPARE ||
                       (op >= ZSQL_PREPARE_LEGACY && op <= ZSQL_DB_NAME) ||
                       (op >= ZSQL_GET_AUTOCOMMIT && op <= ZSQL_CLOSE_V2);
   if (op != ZSQL_OPEN && !global_text && (connection_op ? !conn : !s)) {
@@ -785,7 +787,7 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
              SQLITE_PREPARE_NO_VTAB))) {
     return zx_number(SQLITE_MISUSE);
   }
-  if (global_text || prepare16 || bind16 || op == ZSQL_OPEN || prepare ||
+  if (checkpoint || global_text || prepare16 || bind16 || op == ZSQL_OPEN || prepare ||
       op == ZSQL_TXN_STATE || op == ZSQL_DB_READONLY || op == ZSQL_INDEX ||
       op == ZSQL_TEXT || op == ZSQL_BLOB || op == ZSQL_INT64) {
     const char *data = value.type == ZX_STRING ? zx_byte_view(r, value) : NULL;
@@ -831,6 +833,13 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
       result = zx_number(sqlite3_complete16(text));
     } else if (op == ZSQL_COMPILEOPTION_USED) {
       result = zx_number(sqlite3_compileoption_used(text));
+    } else if (op == ZSQL_WAL_CHECKPOINT) {
+      result = zx_number(sqlite3_wal_checkpoint(conn, text));
+    } else if (op == ZSQL_WAL_CHECKPOINT_V2) {
+      int log = -1, checkpointed = -1;
+      int rc = sqlite3_wal_checkpoint_v2(conn, text, i, &log, &checkpointed);
+      ZxValue parts[] = {zx_number(rc), zx_number(log), zx_number(checkpointed)};
+      result = zx_array(r, parts, 3);
     } else if (op == ZSQL_DB_READONLY) {
       result = zx_number(sqlite3_db_readonly(conn, i ? text : NULL));
     } else if (op == ZSQL_TXN_STATE) {
@@ -895,6 +904,8 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     return name ? zx_utf8(r, name) : zx_void();
   }
 #endif
+  case ZSQL_WAL_AUTOCHECKPOINT:
+    return zx_number(sqlite3_wal_autocheckpoint(conn, i));
   case ZSQL_TIMEOUT:
     return zx_number(sqlite3_busy_timeout(conn, i));
   case ZSQL_LIMIT:

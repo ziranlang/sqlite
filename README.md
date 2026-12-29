@@ -167,6 +167,11 @@ another SQLite API. The connection frees both copies on the next lookup or
 close. Missing columns and views return `SQLITE_ERROR` with diagnostics from
 `sqlite3_errmsg`.
 
+The statement provider calls the linked SQLite engine for `sqlite3_wal_checkpoint`,
+`sqlite3_wal_checkpoint_v2` and `sqlite3_wal_autocheckpoint`. The v2 call returns
+both optional frame counts even on a busy checkpoint. In-memory databases have
+no WAL and report -1 for both counts. File connections remain read-only.
+
 Use `sqlite3_txn_state` and `sqlite3_db_readonly` for schema state and
 `sqlite3_db_status` for connection counters. `sqlite3_db_cacheflush` and
 `sqlite3_db_release_memory` act on that connection. `sqlite3_interrupt` can

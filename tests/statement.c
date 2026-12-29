@@ -774,7 +774,34 @@ static void result_tables(void) {
   sqlite3_free_table(table);
 }
 
+static void wal_checkpoints(void) {
+  sqlite3 *db = NULL;
+  sqlite3_stmt *stmt = NULL;
+  assert(!sqlite3_open(":memory:", &db));
+  assert(!sqlite3_wal_autocheckpoint(db, 17));
+  assert(!sqlite3_prepare_v2(db, "PRAGMA wal_autocheckpoint", -1, &stmt, NULL));
+  assert(sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_int(stmt, 0) == 17);
+  assert(!sqlite3_finalize(stmt));
+  assert(!sqlite3_wal_autocheckpoint(db, 0));
+  assert(!sqlite3_wal_checkpoint(db, NULL));
+  assert(sqlite3_wal_checkpoint(db, "missing") == SQLITE_ERROR);
+  int log = 11, done = 12;
+  assert(!sqlite3_wal_checkpoint_v2(db, "main", SQLITE_CHECKPOINT_PASSIVE, &log, &done));
+  assert(log == -1 && done == -1);
+  log = done = 13;
+  assert(sqlite3_wal_checkpoint_v2(db, "missing", SQLITE_CHECKPOINT_FULL, &log, &done) ==
+         SQLITE_ERROR);
+  assert(log == -1 && done == -1);
+  assert(!sqlite3_wal_checkpoint_v2(db, NULL, SQLITE_CHECKPOINT_RESTART, NULL, NULL));
+  assert(!sqlite3_wal_checkpoint_v2(db, "", SQLITE_CHECKPOINT_TRUNCATE, NULL, &done));
+  log = 14;
+  assert(sqlite3_wal_checkpoint_v2(db, "main", 99, &log, NULL) == SQLITE_MISUSE);
+  assert(log == -1);
+  assert(!sqlite3_close(db));
+}
+
 int main(void) {
+  wal_checkpoints();
   client_data();
   database_images();
   engine_info();
