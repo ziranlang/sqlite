@@ -163,7 +163,27 @@ static void column_values(void) {
   sqlite3_value_free(NULL);
 }
 
+static void bound_null(void) {
+  sqlite3 *db = NULL;
+  sqlite3_stmt *stmt = NULL;
+  assert(sqlite3_open_v2(":memory:", &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
+                         NULL) == SQLITE_OK);
+  assert(!strcmp(sqlite3_errstr(SQLITE_BUSY), "database is locked"));
+  assert(sqlite3_sleep(1) >= 1);
+  assert(!sqlite3_prepare_v2(db, "select ?1, ?1 is null", -1, &stmt, NULL));
+  assert(sqlite3_column_count(stmt) == 2);
+  assert(!sqlite3_bind_int(stmt, 1, 42));
+  assert(!sqlite3_bind_null(stmt, 1));
+  assert(sqlite3_step(stmt) == SQLITE_ROW);
+  assert(sqlite3_column_type(stmt, 0) == SQLITE_NULL);
+  assert(sqlite3_column_type(stmt, 1) == SQLITE_INTEGER);
+  assert(sqlite3_column_int(stmt, 1) == 1);
+  assert(!sqlite3_finalize(stmt));
+  assert(!sqlite3_close(db));
+}
+
 int main(void) {
+  bound_null();
   column_values();
   incremental_blobs();
   connection_state();
