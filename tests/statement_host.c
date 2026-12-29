@@ -25,6 +25,13 @@ static void check_values(ZxRuntime *r) {
   names[1] = zx_byte_string(r, "a\0b", 3);
   assert(request(r, ZSQL_TABLE_COLUMN_METADATA, db, 0, zx_array(r, names, 3)).number ==
          SQLITE_MISUSE);
+  assert(request(r, ZSQL_DB_CONFIG, stmt, SQLITE_DBCONFIG_ENABLE_FKEY, zx_number(1))
+             .number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_DB_CONFIG, db, SQLITE_DBCONFIG_ENABLE_FKEY, zx_number(0.5))
+             .number == SQLITE_MISUSE);
+  assert(
+      request(r, ZSQL_DB_CONFIG, db, SQLITE_DBCONFIG_LOOKASIDE, zx_number(0)).number ==
+      SQLITE_ERROR);
   assert(request(r, ZSQL_SCANSTATUS_RESET, db, 0, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_STMT_EXPLAIN, stmt, 3, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_SCANSTATUS, stmt, 0, empty).number == SQLITE_MISUSE);
@@ -272,6 +279,8 @@ static void check_file(ZxRuntime *r, const char *path) {
   assert(request(r, ZSQL_FINALIZE, stmt, 0, zx_void()).number == SQLITE_READONLY);
   assert(request(r, ZSQL_FINALIZE, stmt, 0, zx_void()).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_CLOSE, db, 0, zx_void()).number == SQLITE_OK);
+  assert(request(r, ZSQL_DB_CONFIG, db, SQLITE_DBCONFIG_ENABLE_FKEY, zx_number(-1))
+             .number == SQLITE_MISUSE);
   assert(request(r, ZSQL_CLOSE, db, 0, zx_void()).number == SQLITE_MISUSE);
 }
 

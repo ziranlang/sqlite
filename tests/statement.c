@@ -19,6 +19,64 @@ static void release_statement(void *value) {
   *stmt = NULL;
 }
 
+static void database_config(void) {
+  sqlite3 *a = NULL, *b = NULL;
+  assert(!sqlite3_open(":memory:", &a));
+  assert(!sqlite3_open(":memory:", &b));
+  int current = 42;
+  assert(sqlite3_db_config(a, -1, 1, &current) == SQLITE_ERROR && current == 42);
+  assert(sqlite3_db_config(a, SQLITE_DBCONFIG_MAX + 1, 0, &current) == SQLITE_ERROR);
+  assert(current == 42);
+#ifndef NATIVE_REFERENCE
+  assert(sqlite3_db_config(a, SQLITE_DBCONFIG_MAINDBNAME, 0, &current) == SQLITE_ERROR);
+  assert(sqlite3_db_config(a, SQLITE_DBCONFIG_LOOKASIDE, 0, &current) == SQLITE_ERROR);
+  assert(current == 42);
+#endif
+  for (int op = SQLITE_DBCONFIG_ENABLE_FKEY; op <= SQLITE_DBCONFIG_MAX; ++op) {
+    int initial = -1;
+    assert(!sqlite3_db_config(a, op, -7, &initial));
+    assert(initial == 0 || initial == 1);
+    current = 42;
+#ifndef NATIVE_REFERENCE
+    if (op == SQLITE_DBCONFIG_DEFENSIVE ||
+        op == SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION ||
+        op == SQLITE_DBCONFIG_ENABLE_FTS3_TOKENIZER) {
+      assert(initial == (op == SQLITE_DBCONFIG_DEFENSIVE));
+      assert(sqlite3_db_config(a, op, !initial, &current) == SQLITE_AUTH);
+      assert(current == 42);
+      assert(!sqlite3_db_config(a, op, -1, &current) && current == initial);
+      assert(!sqlite3_db_config(a, op, initial, NULL));
+      continue;
+    }
+#endif
+    assert(!sqlite3_db_config(a, op, 9, &current) && current == 1);
+    assert(!sqlite3_db_config(a, op, -5, &current) && current == 1);
+    assert(!sqlite3_db_config(a, op, 0, &current) && current == 0);
+    assert(!sqlite3_db_config(a, op, -1, &current) && current == 0);
+    assert(!sqlite3_db_config(a, op, initial, NULL));
+    assert(!sqlite3_db_config(a, op, -1, &current) && current == initial);
+  }
+  const char *schema = "create table p(id integer primary key);"
+                       "create table c(id references p(id))";
+  const char *insert = "insert into c values(1)";
+  assert(!sqlite3_exec(a, schema, NULL, NULL, NULL));
+  assert(!sqlite3_exec(b, schema, NULL, NULL, NULL));
+  assert(!sqlite3_db_config(b, SQLITE_DBCONFIG_ENABLE_FKEY, 0, NULL));
+  assert(!sqlite3_db_config(a, SQLITE_DBCONFIG_ENABLE_FKEY, 2, &current) && current);
+  assert(!sqlite3_db_config(b, SQLITE_DBCONFIG_ENABLE_FKEY, -1, &current) && !current);
+  assert(sqlite3_exec(a, insert, NULL, NULL, NULL) == SQLITE_CONSTRAINT);
+  assert(!sqlite3_exec(b, insert, NULL, NULL, NULL));
+  assert(!sqlite3_db_config(a, SQLITE_DBCONFIG_ENABLE_FKEY, 0, NULL));
+  assert(!sqlite3_exec(a, insert, NULL, NULL, NULL));
+#ifndef NATIVE_REFERENCE
+  assert(sqlite3_exec(a, "attach ':memory:' as other", NULL, NULL, NULL) ==
+         SQLITE_AUTH);
+  assert(sqlite3_exec(a, "pragma temp_store=file", NULL, NULL, NULL) == SQLITE_AUTH);
+#endif
+  assert(!sqlite3_close(a));
+  assert(!sqlite3_close(b));
+}
+
 static void client_data(void) {
   sqlite3 *a = NULL, *b = NULL;
   sqlite3_stmt *stmt = NULL;
@@ -836,6 +894,7 @@ static void open16_database(void) {
 int main(void) {
   open16_database();
   wal_checkpoints();
+  database_config();
   client_data();
   database_images();
   engine_info();

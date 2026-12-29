@@ -256,6 +256,17 @@ NULL. Names survive stepping and reset. Read them again after automatic
 recompilation and release the statement with `sqlite3_finalize`. These calls
 require `SQLITE_ENABLE_COLUMN_METADATA`. A host without it raises a ZX error.
 
+`sqlite3_db_config(db, op, value, &current)` calls the provider’s SQLite engine
+on the open connection. The C99 binding supports the 21 integer switches in
+SQLite 3.50.4 (1002–1022). Positive values enable a switch, zero disables it
+and negative values query it. Pass NULL to skip the resulting value. Errors
+leave the output untouched. Unknown codes and the pointer-based `MAINDBNAME`
+and `LOOKASIDE` operations return `SQLITE_ERROR`.
+
+ZX returns `SQLITE_AUTH` for attempts to disable defensive mode or enable
+extension loading or FTS3 tokenizer registration. The SQL authorizer still
+blocks `ATTACH` and changes to temporary storage settings.
+
 Run `python3 -B build-linux.py` to prepare the extended engine in `build/linux`
 or set `SQLITE_HOME` to a build with column metadata and scan statistics. Run `python3 tests/statement.py`
 here to exercise the same C caller against

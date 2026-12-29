@@ -83,6 +83,30 @@
 #define SQLITE_PREPARE_NORMALIZE 2
 #define SQLITE_PREPARE_NO_VTAB 4
 #define SQLITE_CONSTRAINT_UNIQUE (SQLITE_CONSTRAINT | (8 << 8))
+#define SQLITE_DBCONFIG_MAINDBNAME 1000
+#define SQLITE_DBCONFIG_LOOKASIDE 1001
+#define SQLITE_DBCONFIG_ENABLE_FKEY 1002
+#define SQLITE_DBCONFIG_ENABLE_TRIGGER 1003
+#define SQLITE_DBCONFIG_ENABLE_FTS3_TOKENIZER 1004
+#define SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION 1005
+#define SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE 1006
+#define SQLITE_DBCONFIG_ENABLE_QPSG 1007
+#define SQLITE_DBCONFIG_TRIGGER_EQP 1008
+#define SQLITE_DBCONFIG_RESET_DATABASE 1009
+#define SQLITE_DBCONFIG_DEFENSIVE 1010
+#define SQLITE_DBCONFIG_WRITABLE_SCHEMA 1011
+#define SQLITE_DBCONFIG_LEGACY_ALTER_TABLE 1012
+#define SQLITE_DBCONFIG_DQS_DML 1013
+#define SQLITE_DBCONFIG_DQS_DDL 1014
+#define SQLITE_DBCONFIG_ENABLE_VIEW 1015
+#define SQLITE_DBCONFIG_LEGACY_FILE_FORMAT 1016
+#define SQLITE_DBCONFIG_TRUSTED_SCHEMA 1017
+#define SQLITE_DBCONFIG_STMT_SCANSTATUS 1018
+#define SQLITE_DBCONFIG_REVERSE_SCANORDER 1019
+#define SQLITE_DBCONFIG_ENABLE_ATTACH_CREATE 1020
+#define SQLITE_DBCONFIG_ENABLE_ATTACH_WRITE 1021
+#define SQLITE_DBCONFIG_ENABLE_COMMENTS 1022
+#define SQLITE_DBCONFIG_MAX 1022
 #define SQLITE_LIMIT_LENGTH 0
 #define SQLITE_UTF8 1
 #define SQLITE_UTF16LE 2
@@ -628,6 +652,20 @@ static inline int sqlite3_wal_checkpoint_v2(sqlite3 *db, const char *schema, int
 
 static inline int sqlite3_busy_timeout(sqlite3 *db, int ms) {
   return zsql_status(ZSQL_TIMEOUT, db->handle, ms);
+}
+
+static inline int sqlite3_db_config(sqlite3 *db, int op, int value, int *current) {
+  if (!db) {
+    return SQLITE_MISUSE;
+  }
+  zx_value reply = zsql_call(ZSQL_DB_CONFIG, db->handle, op, zxv_number(value));
+  if (zxv_is_number(reply)) {
+    return (int)zxv_as_number(reply);
+  }
+  if (current) {
+    *current = (int)zxv_as_number(zsql_item(reply, 0));
+  }
+  return SQLITE_OK;
 }
 
 static inline int sqlite3_limit(sqlite3 *db, int id, int limit) {

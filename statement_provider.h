@@ -802,7 +802,7 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
   int global_text = op == ZSQL_COMPILEOPTION_USED || op == ZSQL_COMPLETE16;
   int checkpoint = op == ZSQL_WAL_CHECKPOINT || op == ZSQL_WAL_CHECKPOINT_V2;
   int connection_op = checkpoint || op == ZSQL_WAL_AUTOCHECKPOINT ||
-                      prepare16 || op <= ZSQL_PREPARE ||
+                      op == ZSQL_DB_CONFIG || prepare16 || op <= ZSQL_PREPARE ||
                       (op >= ZSQL_PREPARE_LEGACY && op <= ZSQL_DB_NAME) ||
                       (op >= ZSQL_GET_AUTOCOMMIT && op <= ZSQL_CLOSE_V2);
   int opening = op == ZSQL_OPEN || op == ZSQL_OPEN16;
@@ -935,6 +935,29 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     return zx_number(sqlite3_wal_autocheckpoint(conn, i));
   case ZSQL_TIMEOUT:
     return zx_number(sqlite3_busy_timeout(conn, i));
+  case ZSQL_DB_CONFIG: {
+    if (!statement_integer(value)) {
+      return zx_number(SQLITE_MISUSE);
+    }
+    /* Only 1002..1022 in SQLite 3.50.4 take (int, int *). Never forward
+     * pointer-bearing or unknown varargs signatures from a ZX caller. */
+    if (i < SQLITE_DBCONFIG_ENABLE_FKEY || i > 1022) {
+      return zx_number(SQLITE_ERROR);
+    }
+    int setting = (int)value.number;
+    if ((i == SQLITE_DBCONFIG_DEFENSIVE && setting == 0) ||
+        (setting > 0 && (i == SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION ||
+                         i == SQLITE_DBCONFIG_ENABLE_FTS3_TOKENIZER))) {
+      return zx_number(SQLITE_AUTH);
+    }
+    int current = 0;
+    int rc = sqlite3_db_config(conn, i, setting, &current);
+    if (rc) {
+      return zx_number(rc);
+    }
+    ZxValue result = zx_number(current);
+    return zx_array(r, &result, 1);
+  }
   case ZSQL_LIMIT:
     return zx_number(
         statement_integer(value) ? sqlite3_limit(conn, i, (int)value.number) : -1);

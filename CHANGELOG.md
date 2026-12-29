@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Configure per-connection SQLite switches such as foreign key enforcement from C99 on ZX.
 - Open UTF-16 in-memory databases with `sqlite3_open16` from C99 on ZX.
 
 - Run SQLite WAL checkpoints, read frame counts and configure automatic checkpoints from C99 on ZX.
