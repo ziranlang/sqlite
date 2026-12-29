@@ -182,7 +182,56 @@ static void bound_null(void) {
   assert(!sqlite3_close(db));
 }
 
+static int scalar(sqlite3 *db, const char *sql) {
+  sqlite3_stmt *s = NULL;
+  assert(!sqlite3_prepare_v2(db, sql, -1, &s, NULL));
+  assert(sqlite3_step(s) == SQLITE_ROW);
+  int result = sqlite3_column_int(s, 0);
+  assert(!sqlite3_finalize(s));
+  return result;
+}
+
+static void online_backup(void) {
+  sqlite3 *src = NULL, *dest = NULL;
+  assert(!sqlite3_open(":memory:", &src));
+  assert(!sqlite3_open(":memory:", &dest));
+  assert(!sqlite3_exec(
+      src, "create table data(x); insert into data values(zeroblob(131072))", NULL,
+      NULL, NULL));
+  assert(!sqlite3_exec(dest, "create table old(x); insert into old values(7)", NULL,
+                       NULL, NULL));
+  assert(!sqlite3_backup_init(dest, "main", dest, "main"));
+  assert(sqlite3_errcode(dest) == SQLITE_ERROR);
+  assert(!sqlite3_backup_init(dest, "main", src, "missing"));
+  assert(sqlite3_errcode(dest) == SQLITE_ERROR &&
+         strstr(sqlite3_errmsg(dest), "missing"));
+  assert(!sqlite3_backup_finish(NULL));
+  sqlite3_backup *b = sqlite3_backup_init(dest, "main", src, "main");
+  assert(b && sqlite3_backup_step(b, 1) == SQLITE_OK);
+  assert(sqlite3_backup_pagecount(b) > 1 &&
+         sqlite3_backup_remaining(b) == sqlite3_backup_pagecount(b) - 1);
+  assert(!sqlite3_backup_finish(b));
+  assert(scalar(dest, "select x from old") == 7);
+  assert(!sqlite3_exec(src, "begin; insert into data values(1)", NULL, NULL, NULL));
+  b = sqlite3_backup_init(dest, "main", src, "main");
+  assert(b && sqlite3_backup_step(b, 1) == SQLITE_BUSY);
+  assert(!sqlite3_exec(src, "rollback", NULL, NULL, NULL));
+  assert(sqlite3_backup_step(b, 1) == SQLITE_OK);
+  assert(!sqlite3_exec(src, "insert into data values(zeroblob(3))", NULL, NULL, NULL));
+  assert(sqlite3_backup_step(b, -1) == SQLITE_DONE);
+  assert(!sqlite3_backup_remaining(b) && sqlite3_backup_pagecount(b) > 1);
+  assert(!sqlite3_backup_finish(b));
+  assert(scalar(dest, "select sum(length(x)) from data") == 131075);
+  b = sqlite3_backup_init(dest, "main", src, "main");
+  assert(b && sqlite3_close(src) == SQLITE_BUSY);
+  assert(!sqlite3_close_v2(src));
+  assert(sqlite3_backup_step(b, -1) == SQLITE_DONE);
+  assert(!sqlite3_backup_finish(b));
+  assert(!sqlite3_close(dest));
+}
+
 int main(void) {
+  online_backup();
   bound_null();
   column_values();
   incremental_blobs();

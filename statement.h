@@ -6,6 +6,7 @@
 #include "statement_ops.h"
 #define SQLITE_ABORT 4
 #define SQLITE_BUSY 5
+#define SQLITE_LOCKED 6
 #define SQLITE_NOMEM 7
 #define SQLITE_READONLY 8
 #define SQLITE_IOERR 10
@@ -156,6 +157,51 @@ static inline int sqlite3_close(sqlite3 *db) {
 
 static inline int sqlite3_close_v2(sqlite3 *db) {
   return zsql_close(db, ZSQL_CLOSE_V2);
+}
+
+typedef struct sqlite3_backup {
+  zx_value handle;
+} sqlite3_backup;
+
+static inline sqlite3_backup *sqlite3_backup_init(sqlite3 *dest, const char *dest_name,
+                                                  sqlite3 *src, const char *src_name) {
+  if (!dest || !src || !dest_name || !src_name || dest->closing || src->closing ||
+      dest->error || src->error) {
+    return NULL;
+  }
+  sqlite3_backup *b = malloc(sizeof(sqlite3_backup));
+  if (!b) {
+    return NULL;
+  }
+  zx_value parts[3] = {src->handle, zxv_bytes_from(dest_name, strlen(dest_name)),
+                       zxv_bytes_from(src_name, strlen(src_name))};
+  b->handle = zsql_call(ZSQL_BACKUP_INIT, dest->handle, 0, zxv_array_from(parts, 3));
+  if (zxv_is_number(b->handle)) {
+    free(b);
+    return NULL;
+  }
+  return b;
+}
+
+static inline int sqlite3_backup_step(sqlite3_backup *b, int pages) {
+  return b ? zsql_status(ZSQL_BACKUP_STEP, b->handle, pages) : SQLITE_MISUSE;
+}
+
+static inline int sqlite3_backup_remaining(sqlite3_backup *b) {
+  return b ? zsql_status(ZSQL_BACKUP_REMAINING, b->handle, 0) : 0;
+}
+
+static inline int sqlite3_backup_pagecount(sqlite3_backup *b) {
+  return b ? zsql_status(ZSQL_BACKUP_PAGECOUNT, b->handle, 0) : 0;
+}
+
+static inline int sqlite3_backup_finish(sqlite3_backup *b) {
+  if (!b) {
+    return SQLITE_OK;
+  }
+  int rc = zsql_status(ZSQL_BACKUP_FINISH, b->handle, 0);
+  free(b);
+  return rc;
 }
 
 static inline int sqlite3_sleep(int ms) {

@@ -2,10 +2,109 @@
 
 /* Separate capabilities prevent dispatching C operations on asynchronous
  * database objects or passing a connection in place of a statement. */
-static const ZxClass c_connection = {"SQLiteConnection", database_finalize, NULL};
+/* Backup objects can be finalized after either connection at runtime disposal.
+ * Retain both host records until SQLite has finished or rolled back the copy. */
+typedef struct {
+  SqliteDatabase db;
+  unsigned references;
+  int destination;
+} StatementConnection;
+
+static void connection_release(void *data) {
+  StatementConnection *c = data;
+  if (!--c->references) {
+    database_finalize(&c->db);
+  }
+}
+
+static const ZxClass c_connection = {"SQLiteConnection", connection_release, NULL};
+
+typedef struct {
+  sqlite3_backup *backup;
+  StatementConnection *src;
+  StatementConnection *dest;
+} StatementBackup;
+
+static int backup_finish(StatementBackup *b) {
+  int rc = sqlite3_backup_finish(b->backup);
+  b->backup = NULL;
+  b->dest->destination = 0;
+  connection_release(b->dest);
+  connection_release(b->src);
+  return rc;
+}
+
+static void backup_release(void *data) {
+  StatementBackup *b = data;
+  if (b->backup) {
+    backup_finish(b);
+  }
+  free(b);
+}
+
+static const ZxClass c_backup = {"SQLiteBackup", backup_release, NULL};
+
+static ZxValue statement_backup_init(ZxRuntime *r, StatementConnection *dest,
+                                     ZxValue payload) {
+  if (!dest || !dest->db.connection || payload.type != ZX_ARRAY ||
+      payload.heap->length != 3) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  ZxValue *parts = payload.heap->items;
+  StatementConnection *src = zx_userdata_data(parts[0], &c_connection);
+  if (!src || !src->db.connection) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  /* Only an idle connection can become a destination. Multiple readers may
+   * back up the same source independently. */
+  if (dest->references > 1 || src->destination) {
+    return zx_number(SQLITE_BUSY);
+  }
+  const char *to = zx_byte_view(r, parts[1]);
+  const char *from = zx_byte_view(r, parts[2]);
+  if (!to || !from || memchr(to, 0, parts[1].heap->length) ||
+      memchr(from, 0, parts[2].heap->length)) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  StatementBackup *b = malloc(sizeof *b);
+  if (!b) {
+    return zx_number(SQLITE_NOMEM);
+  }
+  b->backup = sqlite3_backup_init(dest->db.connection, to, src->db.connection, from);
+  if (!b->backup) {
+    free(b);
+    return zx_number(sqlite3_errcode(dest->db.connection));
+  }
+  b->src = src;
+  b->dest = dest;
+  src->references++;
+  dest->references++;
+  dest->destination = 1;
+  return zx_userdata(r, &c_backup, b, zx_void());
+}
+
+static ZxValue statement_backup_call(int op, ZxValue handle, int pages) {
+  StatementBackup *b = zx_userdata_data(handle, &c_backup);
+  if (!b || !b->backup) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  switch (op) {
+  case ZSQL_BACKUP_STEP:
+    return zx_number(sqlite3_backup_step(b->backup, pages));
+  case ZSQL_BACKUP_REMAINING:
+    return zx_number(sqlite3_backup_remaining(b->backup));
+  case ZSQL_BACKUP_PAGECOUNT:
+    return zx_number(sqlite3_backup_pagecount(b->backup));
+  case ZSQL_BACKUP_FINISH:
+    return zx_number(backup_finish(b));
+  default:
+    return zx_number(SQLITE_MISUSE);
+  }
+}
 
 typedef struct {
   sqlite3_stmt *stmt;
+  StatementConnection *owner;
   struct StatementValue *values;
 } Statement;
 
@@ -90,10 +189,12 @@ static int statement_authorize(void *ctx, int action, const char *a, const char 
 }
 
 static ZxValue connection_open(ZxRuntime *r, int flags, char *path, size_t n) {
-  SqliteDatabase *db = calloc(1, sizeof *db);
-  if (!db) {
+  StatementConnection *c = calloc(1, sizeof *c);
+  if (!c) {
     return zx_number(SQLITE_NOMEM);
   }
+  c->references = 1;
+  SqliteDatabase *db = &c->db;
   int rc = SQLITE_CANTOPEN;
   if (n == 8 && !memcmp(path, ":memory:", 8) &&
       (flags == (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) ||
@@ -133,7 +234,7 @@ static ZxValue connection_open(ZxRuntime *r, int flags, char *path, size_t n) {
     return zx_number(rc);
   }
   db->state = SQLITE_DATABASE_READY;
-  return zx_userdata(r, &c_connection, db, zx_void());
+  return zx_userdata(r, &c_connection, c, zx_void());
 }
 
 static int statement_integer(ZxValue v) {
@@ -161,6 +262,7 @@ static sqlite3_int64 statement_decode_int64(const char *data) {
 
 typedef struct {
   sqlite3_blob *blob;
+  StatementConnection *owner;
 } StatementBlob;
 
 static void blob_release(void *data) {
@@ -195,6 +297,7 @@ static ZxValue statement_blob_open(ZxRuntime *r, ZxValue parent, sqlite3 *conn,
     free(item);
     return zx_number(rc);
   }
+  item->owner = zx_userdata_data(parent, &c_connection);
   return zx_userdata(r, &c_blob, item, parent);
 }
 
@@ -208,6 +311,9 @@ static ZxValue statement_blob_call(ZxRuntime *r, int op, ZxValue handle, int off
   if (op == ZSQL_BLOB_CLOSE) {
     item->blob = NULL;
     return zx_number(sqlite3_blob_close(blob));
+  }
+  if (item->owner->destination) {
+    return zx_number(SQLITE_BUSY);
   }
   if (op == ZSQL_BLOB_BYTES) {
     return zx_number(sqlite3_blob_bytes(blob));
@@ -328,7 +434,20 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
   if (op == ZSQL_ERRSTR) {
     return zx_utf8(r, sqlite3_errstr(i));
   }
-  SqliteDatabase *db = zx_userdata_data(args[1], &c_connection);
+  if (op >= ZSQL_BACKUP_STEP && op <= ZSQL_BACKUP_FINISH) {
+    return statement_backup_call(op, args[1], i);
+  }
+  StatementConnection *c = zx_userdata_data(args[1], &c_connection);
+  if (op == ZSQL_BACKUP_INIT) {
+    return statement_backup_init(r, c, value);
+  }
+  if (c && c->destination) {
+    if (op == ZSQL_MESSAGE) {
+      return zx_utf8(r, sqlite3_errstr(SQLITE_BUSY));
+    }
+    return zx_number(SQLITE_BUSY);
+  }
+  SqliteDatabase *db = c ? &c->db : NULL;
   Statement *holder = zx_userdata_data(args[1], &c_statement);
   sqlite3 *conn = db ? db->connection : NULL;
   sqlite3_stmt *s = holder ? holder->stmt : NULL;
@@ -393,6 +512,7 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
           rc = SQLITE_NOMEM;
         } else {
           item->stmt = stmt;
+          item->owner = c;
           item->values = NULL;
           handle = zx_userdata(r, &c_statement, item, args[1]);
         }
@@ -487,6 +607,9 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     statement_clear_values(holder);
     return zx_number(sqlite3_reset(s));
   case ZSQL_STEP:
+    if (holder->owner->destination) {
+      return zx_number(SQLITE_BUSY);
+    }
     statement_clear_values(holder);
     return zx_number(sqlite3_step(s));
   case ZSQL_CLEAR:

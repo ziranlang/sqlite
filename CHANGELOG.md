@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Copy SQLite databases incrementally with online backup and page progress from C99 on ZX.
+
 - Inspect, convert and duplicate SQLite column values from C99 on ZX.
 
 - Read and write SQLite BLOBs incrementally from C99 on ZX.

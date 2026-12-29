@@ -109,6 +109,16 @@ buffers before changing representation. `sqlite3_value_encoding` requires
 [SQLite 3.40 or newer](https://www.sqlite.org/releaselog/3_40_0.html).
 Native pointers stay inside the provider.
 
+Use `sqlite3_backup_init(dest, "main", src, "main")` with two independent
+connections. The provider uses SQLite’s online backup engine directly. File
+sources stay read-only. Use an in-memory destination and leave it idle until
+`sqlite3_backup_finish`. Call `sqlite3_backup_step` with a page count or -1
+for all remaining pages. Check `sqlite3_backup_remaining` and
+`sqlite3_backup_pagecount` after stepping. Finish every successful init, even
+on error. Finishing before `SQLITE_DONE` rolls back the partial copy. Inspect
+destination errors after a failed init or finish. See `online_backup` in
+`tests/statement.c` for a retry after a busy source transaction.
+
 Use `sqlite3_blob_open` on the same connection to access a BLOB or TEXT column
 by row ID. `sqlite3_blob_bytes` reports its fixed size. `sqlite3_blob_read` and
 `sqlite3_blob_write` transfer a byte range at a zero-based offset. Reserve space

@@ -40,6 +40,55 @@ static void check_values(ZxRuntime *r) {
   assert(request(r, ZSQL_VALUE_FREE, copy, 0, empty).number == SQLITE_MISUSE);
 }
 
+static void check_backup(ZxRuntime *r, ZxValue file) {
+  ZxValue none = zx_void();
+  ZxValue memory = request(r, ZSQL_OPEN, none, SQLITE_OPEN_READWRITE,
+                           zx_byte_string(r, ":memory:", 8));
+  ZxValue main_name = zx_byte_string(r, "main", 4);
+  ZxValue parts[] = {file, main_name, main_name};
+  ZxValue info = zx_array(r, parts, 3);
+  ZxValue sql = zx_byte_string(r, "select 1", 8);
+  ZxValue stmt = zx_get(r, request(r, ZSQL_PREPARE, memory, 0, sql), zx_number(1));
+  assert(request(r, ZSQL_BACKUP_STEP, memory, 1, none).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_BACKUP_INIT, stmt, 0, info).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_BACKUP_INIT, memory, 0, none).number == SQLITE_MISUSE);
+  ZxValue b = request(r, ZSQL_BACKUP_INIT, memory, 0, info);
+  assert(zx_userdata_data(b, &c_backup));
+  assert(request(r, ZSQL_CLOSE_V2, memory, 0, none).number == SQLITE_BUSY);
+  assert(request(r, ZSQL_STEP, stmt, 0, none).number == SQLITE_BUSY);
+  assert(request(r, ZSQL_PREPARE, memory, 0, sql).number == SQLITE_BUSY);
+  assert(request(r, ZSQL_BACKUP_INIT, memory, 0, info).number == SQLITE_BUSY);
+  assert(request(r, ZSQL_BACKUP_STEP, b, -1, none).number == SQLITE_DONE);
+  assert(request(r, ZSQL_BACKUP_FINISH, b, 0, none).number == SQLITE_OK);
+  assert(request(r, ZSQL_BACKUP_STEP, b, -1, none).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_BACKUP_FINISH, b, 0, none).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_STEP, stmt, 0, none).number == SQLITE_ROW);
+  assert(request(r, ZSQL_FINALIZE, stmt, 0, none).number == SQLITE_OK);
+  parts[0] = memory;
+  b = request(r, ZSQL_BACKUP_INIT, file, 0, zx_array(r, parts, 3));
+  assert(zx_userdata_data(b, &c_backup));
+  assert(request(r, ZSQL_BACKUP_STEP, b, -1, none).number == SQLITE_READONLY);
+  assert(request(r, ZSQL_BACKUP_FINISH, b, 0, none).number == SQLITE_READONLY);
+  assert(request(r, ZSQL_ERROR, file, 0, none).number == SQLITE_READONLY);
+  assert(request(r, ZSQL_CLOSE, memory, 0, none).number == SQLITE_OK);
+  assert(request(r, ZSQL_BACKUP_INIT, file, 0, zx_array(r, parts, 3)).number == SQLITE_MISUSE);
+}
+
+/* Leave a partially stepped backup for the runtime finalizers. */
+static void unfinished_backup(ZxRuntime *r) {
+  ZxValue path = zx_byte_string(r, ":memory:", 8);
+  ZxValue src = request(r, ZSQL_OPEN, zx_void(), SQLITE_OPEN_READWRITE, path);
+  ZxValue dest = request(r, ZSQL_OPEN, zx_void(), SQLITE_OPEN_READWRITE, path);
+  ZxValue sql = zx_byte_string(r, "create table t(x)", 17);
+  ZxValue stmt = zx_get(r, request(r, ZSQL_PREPARE, src, 0, sql), zx_number(1));
+  assert(request(r, ZSQL_STEP, stmt, 0, zx_void()).number == SQLITE_DONE);
+  assert(request(r, ZSQL_FINALIZE, stmt, 0, zx_void()).number == SQLITE_OK);
+  ZxValue name = zx_byte_string(r, "main", 4);
+  ZxValue parts[] = {src, name, name};
+  ZxValue b = request(r, ZSQL_BACKUP_INIT, dest, 0, zx_array(r, parts, 3));
+  assert(request(r, ZSQL_BACKUP_STEP, b, 1, zx_void()).number == SQLITE_OK);
+}
+
 static void check_file(ZxRuntime *r, const char *path) {
   sqlite3 *fixture = NULL;
   assert(sqlite3_open(path, &fixture) == SQLITE_OK);
@@ -51,6 +100,7 @@ static void check_file(ZxRuntime *r, const char *path) {
          SQLITE_CANTOPEN);
   ZxValue db = request(r, ZSQL_OPEN, zx_void(), SQLITE_OPEN_READONLY, name);
   assert(zx_userdata_data(db, &c_connection));
+  check_backup(r, db);
   assert(request(r, ZSQL_STEP, db, 0, zx_void()).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_PREPARE, db, 0, zx_number(1)).number == SQLITE_MISUSE);
   ZxValue parts[] = {zx_byte_string(r, "main", 4), zx_byte_string(r, "logs", 4),
@@ -105,6 +155,7 @@ int main(int argc, char **argv) {
   zx_start(&r);
   check_values(&r);
   check_file(&r, argv[2]);
+  unfinished_backup(&r);
   zx_dispose(&r);
   return 0;
 }
