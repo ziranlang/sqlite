@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Save and restore in-memory SQLite database images from portable C99 on ZX.
+
 - Format allocated strings and bounded buffers with the SQLite printf family in C99 and ZX.
 
 - Inspect SQLite versions, build options, schema names and system errors, and read UTF-16 diagnostics on ZX.

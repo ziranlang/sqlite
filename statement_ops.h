@@ -4,6 +4,9 @@
 /* sqlite.statement(op, capability, index, payload). Only the provider sees
  * SQLite pointers. Variable-width data travels as owned byte strings and Uint8Arrays.
  */
+/* Match the module snapshot import bound before allocating on either side. */
+#define ZSQL_IMAGE_LIMIT (64 * 1024 * 1024)
+
 enum {
   ZSQL_OPEN,
   ZSQL_SLEEP,
@@ -113,6 +116,8 @@ enum {
   ZSQL_THREADSAFE,
   ZSQL_COMPILEOPTION_GET,
   ZSQL_COMPILEOPTION_USED,
-  ZSQL_COMPLETE16
+  ZSQL_COMPLETE16,
+  ZSQL_SERIALIZE,
+  ZSQL_DESERIALIZE
 };
 #endif

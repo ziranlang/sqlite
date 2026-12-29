@@ -8,6 +8,9 @@ typedef struct {
   SqliteDatabase db;
   unsigned references;
   int destination;
+  int memory;
+  int readonly;
+  int reopening;
 } StatementConnection;
 
 static void connection_release(void *data) {
@@ -176,9 +179,14 @@ static const ZxClass c_statement = {"SQLiteStatement", statement_release, NULL};
 /* SQL must not open files outside the checked host open operation. */
 static int statement_authorize(void *ctx, int action, const char *a, const char *b,
                                const char *schema, const char *trigger) {
-  (void)ctx;
+  StatementConnection *c = ctx;
+  /* sqlite3_deserialize prepares ATTACH x AS 'main' synchronously. Accept
+   * that one internal operation only. No application SQL runs in this scope. */
+  if (action == SQLITE_ATTACH && c->reopening && a && !strcmp(a, "x") && !trigger) {
+    c->reopening = 0;
+    return SQLITE_OK;
+  }
   (void)schema;
-  (void)trigger;
   if (action == SQLITE_ATTACH || (action == SQLITE_PRAGMA && b &&
                                   (!sqlite3_stricmp(a, "temp_store_directory") ||
                                    !sqlite3_stricmp(a, "data_store_directory") ||
@@ -199,6 +207,8 @@ static ZxValue connection_open(ZxRuntime *r, int flags, char *path, size_t n) {
   if (n == 8 && !memcmp(path, ":memory:", 8) &&
       (flags == (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) ||
        flags == SQLITE_OPEN_READWRITE || flags == SQLITE_OPEN_READONLY)) {
+    c->memory = 1;
+    c->readonly = flags == SQLITE_OPEN_READONLY;
     rc = sqlite3_open_v2(":memory:", &db->connection, flags, NULL);
   } else if (flags == SQLITE_OPEN_READONLY && !memchr(path, 0, n)) {
     char *base = strrchr(path, '/');
@@ -230,7 +240,7 @@ static ZxValue connection_open(ZxRuntime *r, int flags, char *path, size_t n) {
     rc = sqlite3_exec(db->connection, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL);
   }
   if (!rc) {
-    rc = sqlite3_set_authorizer(db->connection, statement_authorize, NULL);
+    rc = sqlite3_set_authorizer(db->connection, statement_authorize, c);
   }
   if (rc) {
     database_finalize(db);
@@ -243,6 +253,95 @@ static ZxValue connection_open(ZxRuntime *r, int flags, char *path, size_t n) {
 static int statement_integer(ZxValue v) {
   return v.type == ZX_NUMBER && v.number >= INT_MIN && v.number <= INT_MAX &&
          (int)v.number == v.number;
+}
+
+static ZxValue statement_image(ZxRuntime *r, StatementConnection *c, int op, int flags,
+                               ZxValue payload) {
+  if (!c || !c->db.connection) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  if (!c->memory) {
+    return zx_number(SQLITE_AUTH);
+  }
+  sqlite3 *db = c->db.connection;
+  int load = op == ZSQL_DESERIALIZE;
+  if (load && (payload.type != ZX_ARRAY || payload.heap->length != 3)) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  ZxValue name = load ? payload.heap->items[0] : payload;
+  const char *schema = zx_byte_view(r, name);
+  if (!schema || memchr(schema, 0, name.heap->length)) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  if (!load) {
+    if (flags & ~SQLITE_SERIALIZE_NOCOPY) {
+      return zx_number(SQLITE_MISUSE);
+    }
+    sqlite3_int64 size = -1;
+    unsigned char *p = sqlite3_serialize(db, schema, &size, SQLITE_SERIALIZE_NOCOPY);
+    /* Probe first so a large page count cannot force an unbounded allocation. */
+    int allocated = !flags && size >= 0 && size <= ZSQL_IMAGE_LIMIT;
+    if (allocated) {
+      p = sqlite3_serialize(db, schema, &size, 0);
+    }
+    ZxValue bytes = zx_void();
+    if (p && size >= 0 && size <= ZSQL_IMAGE_LIMIT) {
+      bytes = zx_byte_string(r, (const char *)p, (size_t)size);
+    }
+    if (allocated) {
+      sqlite3_free(p);
+    }
+    ZxValue result[] = {zx_number((double)size), bytes};
+    return zx_array(r, result, 2);
+  }
+  ZxValue data = payload.heap->items[1], capacity = payload.heap->items[2];
+  if (!statement_integer(capacity) || capacity.number < 0 ||
+      (flags & ~(SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE |
+                 SQLITE_DESERIALIZE_READONLY)) ||
+      ((flags & SQLITE_DESERIALIZE_RESIZEABLE) &&
+       !(flags & SQLITE_DESERIALIZE_FREEONCLOSE))) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  int cap = (int)capacity.number;
+  if (cap > ZSQL_IMAGE_LIMIT) {
+    return zx_number(SQLITE_TOOBIG);
+  }
+  if (data.type != ZX_STRING || data.heap->length > (size_t)cap) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  const char *bytes = zx_byte_view(r, data);
+  if (!bytes) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  if (sqlite3_stricmp(schema, "main")) {
+    return zx_number(SQLITE_ERROR);
+  }
+  if (c->readonly && !(flags & SQLITE_DESERIALIZE_READONLY)) {
+    return zx_number(SQLITE_READONLY);
+  }
+  if (c->references > 1 || sqlite3_txn_state(db, "main") != SQLITE_TXN_NONE) {
+    return zx_number(SQLITE_BUSY);
+  }
+  /* SQLite owns the private host allocation, never a pointer into movable
+   * ZX memory. The portable wrapper separately manages the caller buffer. */
+  unsigned char *image = sqlite3_malloc64(cap ? cap : 1);
+  if (!image) {
+    return zx_number(SQLITE_NOMEM);
+  }
+  size_t n = data.heap->length;
+  memcpy(image, bytes, n);
+  if ((size_t)cap > n) {
+    memset(image + n, 0, (size_t)cap - n);
+  }
+  c->reopening = 1;
+  int rc = sqlite3_deserialize(db, "main", image, (sqlite3_int64)n, cap,
+                               flags | SQLITE_DESERIALIZE_FREEONCLOSE);
+  c->reopening = 0;
+  if (!rc && (flags & SQLITE_DESERIALIZE_RESIZEABLE)) {
+    sqlite3_int64 limit = ZSQL_IMAGE_LIMIT;
+    sqlite3_file_control(db, "main", SQLITE_FCNTL_SIZE_LIMIT, &limit);
+  }
+  return zx_number(rc);
 }
 
 static ZxValue statement_int64(ZxRuntime *r, sqlite3_int64 x) {
@@ -474,6 +573,9 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
       return zx_utf8(r, sqlite3_errstr(SQLITE_BUSY));
     }
     return zx_number(SQLITE_BUSY);
+  }
+  if (op == ZSQL_SERIALIZE || op == ZSQL_DESERIALIZE) {
+    return statement_image(r, c, op, i, value);
   }
   SqliteDatabase *db = c ? &c->db : NULL;
   Statement *holder = zx_userdata_data(args[1], &c_statement);

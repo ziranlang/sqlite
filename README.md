@@ -173,6 +173,20 @@ buffers before changing representation. `sqlite3_value_encoding` requires
 [SQLite 3.40 or newer](https://www.sqlite.org/releaselog/3_40_0.html).
 Native pointers stay inside the provider.
 
+`sqlite3_serialize` exports an in-memory database image. Release an owned
+result with `sqlite3_free`. `SQLITE_SERIALIZE_NOCOPY` returns a borrowed view
+when SQLite has contiguous storage. The view expires on the next write or
+close. ZX transfers bytes across the provider boundary to refresh that view
+without exposing a native pointer.
+
+`sqlite3_deserialize` replaces `main` on an idle in-memory connection. The
+provider limits image size and capacity to 64 MiB and rejects file-backed
+connections for both operations. Keep a caller-owned buffer alive through
+close. Writable caller buffers synchronize when requesting a borrowed view,
+replacing the image or closing the connection. `SQLITE_DESERIALIZE_FREEONCLOSE`
+transfers ownership even on failure. Use it with `SQLITE_DESERIALIZE_RESIZEABLE`
+for growth beyond the initial capacity. `SQLITE_DESERIALIZE_READONLY` blocks writes.
+
 Use `sqlite3_backup_init(dest, "main", src, "main")` with two independent
 connections. The provider uses SQLite’s online backup engine directly. File
 sources stay read-only. Use an in-memory destination and leave it idle until

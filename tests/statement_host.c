@@ -66,6 +66,8 @@ static void check_backup(ZxRuntime *r, ZxValue file) {
   ZxValue b = request(r, ZSQL_BACKUP_INIT, memory, 0, info);
   assert(zx_userdata_data(b, &c_backup));
   assert(request(r, ZSQL_CLOSE_V2, memory, 0, none).number == SQLITE_BUSY);
+  assert(request(r, ZSQL_SERIALIZE, memory, 0, main_name).number == SQLITE_BUSY);
+  assert(request(r, ZSQL_DESERIALIZE, memory, 0, info).number == SQLITE_BUSY);
   assert(request(r, ZSQL_STEP, stmt, 0, none).number == SQLITE_BUSY);
   assert(request(r, ZSQL_PREPARE, memory, 0, sql).number == SQLITE_BUSY);
   assert(request(r, ZSQL_BACKUP_INIT, memory, 0, info).number == SQLITE_BUSY);
@@ -100,6 +102,59 @@ static void unfinished_backup(ZxRuntime *r) {
   assert(request(r, ZSQL_BACKUP_STEP, b, 1, zx_void()).number == SQLITE_OK);
 }
 
+static void check_images(ZxRuntime *r, ZxValue file) {
+  ZxValue none = zx_void();
+  ZxValue db = request(r, ZSQL_OPEN, none, SQLITE_OPEN_READWRITE,
+                       zx_byte_string(r, ":memory:", 8));
+  ZxValue main_name = zx_byte_string(r, "main", 4);
+  ZxValue parts[] = {main_name, zx_byte_string(r, "bad", 3), zx_number(3)};
+  ZxValue payload = zx_array(r, parts, 3);
+  assert(request(r, ZSQL_SERIALIZE, file, 0, main_name).number == SQLITE_AUTH);
+  assert(request(r, ZSQL_DESERIALIZE, file, 0, payload).number == SQLITE_AUTH);
+  assert(request(r, ZSQL_SERIALIZE, db, 2, main_name).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_SERIALIZE, db, 0, zx_byte_string(r, "main\0x", 6)).number ==
+         SQLITE_MISUSE);
+  assert(request(r, ZSQL_DESERIALIZE, db, 0, main_name).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_DESERIALIZE, db, 8, payload).number == SQLITE_MISUSE);
+  assert(
+      request(r, ZSQL_DESERIALIZE, db, SQLITE_DESERIALIZE_RESIZEABLE, payload).number ==
+      SQLITE_MISUSE);
+  parts[2] = zx_number(2);
+  assert(request(r, ZSQL_DESERIALIZE, db, 0, zx_array(r, parts, 3)).number ==
+         SQLITE_MISUSE);
+  parts[2] = zx_number(3.5);
+  assert(request(r, ZSQL_DESERIALIZE, db, 0, zx_array(r, parts, 3)).number ==
+         SQLITE_MISUSE);
+  parts[2] = zx_number(ZSQL_IMAGE_LIMIT + 1);
+  assert(request(r, ZSQL_DESERIALIZE, db, 0, zx_array(r, parts, 3)).number ==
+         SQLITE_TOOBIG);
+  parts[2] = zx_number(3);
+  parts[1] = zx_utf8(r, "bad");
+  assert(request(r, ZSQL_DESERIALIZE, db, 0, zx_array(r, parts, 3)).number ==
+         SQLITE_MISUSE);
+  ZxValue ro = request(r, ZSQL_OPEN, none, SQLITE_OPEN_READONLY,
+                       zx_byte_string(r, ":memory:", 8));
+  assert(request(r, ZSQL_DESERIALIZE, ro, 0, payload).number == SQLITE_READONLY);
+  assert(request(r, ZSQL_CLOSE, ro, 0, none).number == SQLITE_OK);
+  const char *sql = "select * from sqlite_schema";
+  ZxValue read = zx_byte_string(r, sql, strlen(sql));
+  ZxValue stmt = zx_get(r, request(r, ZSQL_PREPARE, db, 0, read), zx_number(1));
+  assert(request(r, ZSQL_DESERIALIZE, stmt, 0, payload).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_FINALIZE, stmt, 0, none).number == SQLITE_OK);
+  int grow = SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE;
+  assert(request(r, ZSQL_DESERIALIZE, db, grow, payload).number == SQLITE_OK);
+  StatementConnection *owner = zx_userdata_data(db, &c_connection);
+  sqlite3_int64 limit = -1;
+  assert(sqlite3_file_control(owner->db.connection, "main", SQLITE_FCNTL_SIZE_LIMIT,
+                              &limit) == SQLITE_OK);
+  assert(limit == ZSQL_IMAGE_LIMIT);
+  ZxValue reply = request(r, ZSQL_PREPARE, db, 0, read);
+  assert(zx_get(r, reply, zx_number(0)).number == SQLITE_NOTADB);
+  assert(request(r, ZSQL_CLOSE, db, 0, none).number == SQLITE_OK);
+  assert(request(r, ZSQL_DESERIALIZE, db, 0, payload).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_SERIALIZE, db, 0, main_name).number == SQLITE_MISUSE);
+}
+
 static void check_file(ZxRuntime *r, const char *path) {
   sqlite3 *fixture = NULL;
   assert(sqlite3_open(path, &fixture) == SQLITE_OK);
@@ -111,6 +166,7 @@ static void check_file(ZxRuntime *r, const char *path) {
          SQLITE_CANTOPEN);
   ZxValue db = request(r, ZSQL_OPEN, zx_void(), SQLITE_OPEN_READONLY, name);
   assert(zx_userdata_data(db, &c_connection));
+  check_images(r, db);
   check_backup(r, db);
   assert(request(r, ZSQL_STEP, db, 0, zx_void()).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_PREPARE, db, 0, zx_number(1)).number == SQLITE_MISUSE);

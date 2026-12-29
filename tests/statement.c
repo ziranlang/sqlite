@@ -253,6 +253,85 @@ static int scalar(sqlite3 *db, const char *sql) {
   return result;
 }
 
+static void database_images(void) {
+  sqlite3 *src = NULL, *dest = NULL;
+  sqlite3_int64 n = 0, size = 0;
+  assert(!sqlite3_open(":memory:", &src));
+  assert(!sqlite3_open(":memory:", &dest));
+  assert(!sqlite3_exec(src, "create table t(x); insert into t values(x'ff0001')", NULL,
+                       NULL, NULL));
+  assert(!sqlite3_serialize(src, "main", &n, SQLITE_SERIALIZE_NOCOPY) && n > 0);
+  unsigned char *image = sqlite3_serialize(src, NULL, &size, 0);
+  assert(image && size == n && !memcmp(image, "SQLite format 3", 16));
+  assert(!sqlite3_close(src));
+  assert(!sqlite3_serialize(dest, "missing", &size, 0) && size == -1);
+  assert(sqlite3_deserialize(dest, "temp", image, n, n, 0) == SQLITE_ERROR);
+#ifndef NATIVE_REFERENCE
+  assert(sqlite3_deserialize(dest, "main", image, -1, n, 0) == SQLITE_MISUSE);
+  assert(sqlite3_deserialize(dest, "main", image, n, n - 1, 0) == SQLITE_MISUSE);
+  assert(sqlite3_deserialize(dest, "main", image, n, 1LL << 40, 0) == SQLITE_TOOBIG);
+  assert(sqlite3_deserialize(dest, "main", image, n, n,
+                             SQLITE_DESERIALIZE_RESIZEABLE) == SQLITE_MISUSE);
+#endif
+  assert(!sqlite3_deserialize(dest, "main", image, n, n, 0));
+  assert(scalar(dest, "select x=x'ff0001' from t") == 1);
+#ifndef NATIVE_REFERENCE
+  sqlite3_stmt *reader = NULL;
+  assert(!sqlite3_prepare_v2(dest, "select x from t", -1, &reader, NULL));
+  assert(sqlite3_step(reader) == SQLITE_ROW);
+  unsigned char *busy = sqlite3_serialize(dest, "main", NULL, 0);
+  assert(busy && sqlite3_deserialize(dest, "main", busy, n, n,
+                                     SQLITE_DESERIALIZE_FREEONCLOSE) == SQLITE_BUSY);
+  assert(!sqlite3_finalize(reader));
+#endif
+  assert(sqlite3_exec(dest, "insert into t values(zeroblob(32768))", NULL, NULL,
+                      NULL) == SQLITE_FULL);
+  assert(!sqlite3_exec(dest, "update t set x=47", NULL, NULL, NULL));
+  assert(sqlite3_serialize(dest, "main", &size, SQLITE_SERIALIZE_NOCOPY) == image &&
+         size == n);
+  unsigned char *copy = sqlite3_serialize(dest, "main", NULL, 0);
+  assert(copy && copy != image && !memcmp(copy, image, (size_t)n));
+  sqlite3_stmt *pending = NULL;
+  assert(!sqlite3_prepare_v2(dest, "update t set x=48", -1, &pending, NULL));
+  assert(sqlite3_close(dest) == SQLITE_BUSY);
+  assert(!sqlite3_close_v2(dest));
+  assert(sqlite3_step(pending) == SQLITE_DONE);
+  assert(!sqlite3_finalize(pending));
+  assert(!sqlite3_open(":memory:", &dest));
+  assert(!sqlite3_deserialize(dest, NULL, image, n, n, SQLITE_DESERIALIZE_READONLY));
+  assert(scalar(dest, "select x from t") == 48);
+  assert(sqlite3_serialize(dest, "main", NULL, SQLITE_SERIALIZE_NOCOPY) == image);
+  assert(sqlite3_exec(dest, "delete from t", NULL, NULL, NULL) == SQLITE_READONLY);
+  assert(!sqlite3_deserialize(dest, "main", copy, n, n,
+                              SQLITE_DESERIALIZE_FREEONCLOSE |
+                                  SQLITE_DESERIALIZE_RESIZEABLE));
+  sqlite3_free(image);
+  assert(scalar(dest, "select x from t") == 47);
+#ifndef NATIVE_REFERENCE
+  assert(sqlite3_exec(dest, "attach 'x' as other", NULL, NULL, NULL) == SQLITE_AUTH);
+#endif
+  assert(
+      !sqlite3_exec(dest, "insert into t values(zeroblob(32768))", NULL, NULL, NULL));
+  assert(sqlite3_serialize(dest, "main", &size, SQLITE_SERIALIZE_NOCOPY) && size > n);
+  unsigned char *grown = sqlite3_serialize(dest, "main", &size, 0);
+  assert(grown && !sqlite3_close(dest));
+  assert(!sqlite3_open(":memory:", &dest));
+  assert(!sqlite3_deserialize(dest, "main", grown, size, size,
+                              SQLITE_DESERIALIZE_FREEONCLOSE));
+  assert(scalar(dest, "select length(x) from t where rowid=2") == 32768);
+  unsigned char *room = sqlite3_malloc64(size + 65536);
+  assert(room);
+  memcpy(room, sqlite3_serialize(dest, "main", NULL, SQLITE_SERIALIZE_NOCOPY),
+         (size_t)size);
+  assert(!sqlite3_deserialize(dest, "main", room, size, size + 65536, 0));
+  assert(
+      !sqlite3_exec(dest, "insert into t values(zeroblob(16384))", NULL, NULL, NULL));
+  assert(sqlite3_serialize(dest, "main", &n, SQLITE_SERIALIZE_NOCOPY) == room);
+  assert(n > size && n <= size + 65536);
+  assert(!sqlite3_close(dest));
+  sqlite3_free(room);
+}
+
 static void online_backup(void) {
   sqlite3 *src = NULL, *dest = NULL;
   assert(!sqlite3_open(":memory:", &src));
@@ -455,6 +534,7 @@ static void result_tables(void) {
 }
 
 int main(void) {
+  database_images();
   engine_info();
   database_status();
   result_tables();

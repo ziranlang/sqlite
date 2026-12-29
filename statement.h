@@ -29,7 +29,13 @@
 #define SQLITE_READONLY 8
 #define SQLITE_IOERR 10
 #define SQLITE_IOERR_WRITE (SQLITE_IOERR | (3 << 8))
+#define SQLITE_FULL 13
 #define SQLITE_CANTOPEN 14
+#define SQLITE_NOTADB 26
+#define SQLITE_SERIALIZE_NOCOPY 1
+#define SQLITE_DESERIALIZE_FREEONCLOSE 1
+#define SQLITE_DESERIALIZE_RESIZEABLE 2
+#define SQLITE_DESERIALIZE_READONLY 4
 #define SQLITE_TOOBIG 18
 #define SQLITE_CONSTRAINT 19
 #define SQLITE_MISMATCH 20
@@ -90,6 +96,11 @@ typedef struct sqlite3 {
   struct sqlite3_stmt *first;
   int blobs;
   int closing;
+  int deferred_image_close;
+  int backup_destination;
+  unsigned char *image;
+  int image_capacity;
+  unsigned image_flags;
 } sqlite3;
 
 typedef struct sqlite3_value {
@@ -242,8 +253,127 @@ static inline int sqlite3_open(const char *path, sqlite3 **out) {
   return sqlite3_open_v2(path, out, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL);
 }
 
+static inline void zsql_image_release(sqlite3 *db) {
+  if (db->image_flags & SQLITE_DESERIALIZE_FREEONCLOSE) {
+    sqlite3_free(db->image);
+  }
+  db->image = NULL;
+  db->image_capacity = 0;
+  db->image_flags = 0;
+}
+
+static inline unsigned char *sqlite3_serialize(sqlite3 *db, const char *schema,
+                                               sqlite3_int64 *size, unsigned flags) {
+  if (size) {
+    *size = -1;
+  }
+  if (!db || db->error || db->backup_destination ||
+      (flags & ~SQLITE_SERIALIZE_NOCOPY)) {
+    return NULL;
+  }
+  if (!schema) {
+    schema = "main";
+  }
+  zx_value reply = zsql_send(ZSQL_SERIALIZE, db->handle, (int)flags, schema, -1);
+  if (zxv_is_number(reply)) {
+    return NULL;
+  }
+  sqlite3_int64 n = (sqlite3_int64)zxv_as_number(zsql_item(reply, 0));
+  if (size) {
+    *size = n;
+  }
+  zx_value bytes = zsql_item(reply, 1);
+  if (n < 0 || n > ZSQL_IMAGE_LIMIT || !zxv_is_bytes(bytes) || zxv_length(bytes) != n) {
+    return NULL;
+  }
+  if (!flags) {
+    return (unsigned char *)zxv_utf8(bytes);
+  }
+  /* A native pointer cannot cross ZX. Refresh the same portable backing
+   * buffer for a borrowed view, growing only when SQLite has grown it. */
+  if (n > db->image_capacity) {
+    if (!(db->image_flags & SQLITE_DESERIALIZE_RESIZEABLE)) {
+      return NULL;
+    }
+    unsigned char *larger = realloc(db->image, (size_t)n);
+    if (!larger) {
+      return NULL;
+    }
+    db->image = larger;
+    db->image_capacity = (int)n;
+  }
+  if (n && !(db->image_flags & SQLITE_DESERIALIZE_READONLY)) {
+    unsigned char *copy = (unsigned char *)zxv_utf8(bytes);
+    if (!copy) {
+      return NULL;
+    }
+    memcpy(db->image, copy, (size_t)n);
+    free(copy);
+  }
+  return db->image;
+}
+
+static inline int zsql_sync_image(sqlite3 *db) {
+  if (db->backup_destination) {
+    return SQLITE_BUSY;
+  }
+  if (!db->image || (db->image_flags &
+                     (SQLITE_DESERIALIZE_READONLY | SQLITE_DESERIALIZE_FREEONCLOSE))) {
+    return SQLITE_OK;
+  }
+  return sqlite3_serialize(db, "main", NULL, SQLITE_SERIALIZE_NOCOPY) ? SQLITE_OK
+                                                                      : SQLITE_NOMEM;
+}
+
+static inline int sqlite3_deserialize(sqlite3 *db, const char *schema,
+                                      unsigned char *data, sqlite3_int64 n,
+                                      sqlite3_int64 capacity, unsigned flags) {
+  /* A live image cannot be transferred twice or freed underneath its
+   * current connection if the replacement fails. */
+  if (db && data && data == db->image &&
+      ((db->image_flags | flags) & SQLITE_DESERIALIZE_FREEONCLOSE)) {
+    return SQLITE_MISUSE;
+  }
+  int rc = SQLITE_MISUSE;
+  if (db && !db->error && !db->closing && n >= 0 && capacity >= n &&
+      (data || !capacity) &&
+      !(flags & ~(SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE |
+                  SQLITE_DESERIALIZE_READONLY)) &&
+      (!(flags & SQLITE_DESERIALIZE_RESIZEABLE) ||
+       (flags & SQLITE_DESERIALIZE_FREEONCLOSE))) {
+    rc = capacity > ZSQL_IMAGE_LIMIT ? SQLITE_TOOBIG : zsql_sync_image(db);
+    if (!rc) {
+      if (!schema) {
+        schema = "main";
+      }
+      zx_value parts[3] = {zxv_bytes_from(schema, strlen(schema)),
+                           zxv_bytes_from(data, (unsigned)n),
+                           zxv_number((int)capacity)};
+      rc = (int)zxv_as_number(zsql_call(ZSQL_DESERIALIZE, db->handle, (int)flags,
+                                        zxv_array_from(parts, 3)));
+    }
+  }
+  if (rc) {
+    if (flags & SQLITE_DESERIALIZE_FREEONCLOSE) {
+      sqlite3_free(data);
+    }
+  } else {
+    zsql_image_release(db);
+    db->image = data;
+    db->image_capacity = (int)capacity;
+    db->image_flags = flags;
+  }
+  return rc;
+}
+
 static inline void zsql_release_closed(sqlite3 *db) {
   if (db->closing && !db->first && !db->blobs) {
+    if (db->deferred_image_close) {
+      /* Pending statements and blobs may have committed since close_v2. */
+      zsql_sync_image(db);
+      zsql_status(ZSQL_CLOSE_V2, db->handle, 0);
+    }
+    zsql_image_release(db);
     while (db->schemas) {
       ZsqlName *entry = db->schemas;
       db->schemas = entry->next;
@@ -260,7 +390,22 @@ static inline int zsql_close(sqlite3 *db, int op) {
   if (!db) {
     return SQLITE_OK;
   }
-  int rc = db->error ? SQLITE_OK : zsql_status(op, db->handle, 0);
+  if (db->closing) {
+    return SQLITE_MISUSE;
+  }
+  if (op == ZSQL_CLOSE_V2 && !db->backup_destination && db->image && !db->image_flags &&
+      (db->first || db->blobs)) {
+    /* Keep the host image accessible until the last outstanding writer
+     * finishes, while rejecting new work through this portable handle. */
+    db->closing = 1;
+    db->deferred_image_close = 1;
+    return SQLITE_OK;
+  }
+  int rc = zsql_sync_image(db);
+  if (rc) {
+    return rc;
+  }
+  rc = db->error ? SQLITE_OK : zsql_status(op, db->handle, 0);
   if (!rc) {
     db->closing = 1;
     zsql_release_closed(db);
@@ -278,6 +423,7 @@ static inline int sqlite3_close_v2(sqlite3 *db) {
 
 typedef struct sqlite3_backup {
   zx_value handle;
+  sqlite3 *dest;
 } sqlite3_backup;
 
 static inline sqlite3_backup *sqlite3_backup_init(sqlite3 *dest, const char *dest_name,
@@ -297,6 +443,8 @@ static inline sqlite3_backup *sqlite3_backup_init(sqlite3 *dest, const char *des
     free(b);
     return NULL;
   }
+  b->dest = dest;
+  dest->backup_destination = 1;
   return b;
 }
 
@@ -317,6 +465,7 @@ static inline int sqlite3_backup_finish(sqlite3_backup *b) {
     return SQLITE_OK;
   }
   int rc = zsql_status(ZSQL_BACKUP_FINISH, b->handle, 0);
+  b->dest->backup_destination = 0;
   free(b);
   return rc;
 }
@@ -395,7 +544,7 @@ static inline int zsql_prepare(int op, sqlite3 *db, const char *sql, int n,
     return SQLITE_MISUSE;
   }
   *out = NULL;
-  if (!db || !sql || db->error) {
+  if (!db || !sql || db->error || db->closing) {
     return SQLITE_MISUSE;
   }
   zx_value reply = zsql_send(op, db->handle, (int)flags, sql, n);
