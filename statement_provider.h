@@ -446,8 +446,9 @@ static ZxValue statement_blob_call(ZxRuntime *r, int op, ZxValue handle, int off
     /* Let SQLite set the connection error or report an aborted handle without
      * allocating a buffer for an invalid range. */
     char unused;
-    return zx_number(op == ZSQL_BLOB_READ ? sqlite3_blob_read(blob, &unused, n, offset)
-                                          : sqlite3_blob_write(blob, &unused, n, offset));
+    return zx_number(op == ZSQL_BLOB_READ
+                         ? sqlite3_blob_read(blob, &unused, n, offset)
+                         : sqlite3_blob_write(blob, &unused, n, offset));
   }
   if (op != ZSQL_BLOB_READ) {
     return zx_number(SQLITE_MISUSE);
@@ -651,6 +652,35 @@ static ZxValue statement_scan(ZxRuntime *r, sqlite3_stmt *s, int request, int id
 #endif
 }
 
+static ZxValue statement_table_metadata(ZxRuntime *r, sqlite3 *conn, ZxValue names) {
+  if (!conn || names.type != ZX_ARRAY || names.heap->length != 3) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  const char *parts[3] = {NULL, NULL, NULL};
+  for (int k = 0; k < 3; ++k) {
+    ZxValue name = names.heap->items[k];
+    if (k != 1 && name.type == ZX_NULL) {
+      continue;
+    }
+    if (name.type != ZX_STRING || !(parts[k] = zx_byte_view(r, name)) ||
+        memchr(parts[k], 0, name.heap->length)) {
+      return zx_number(SQLITE_MISUSE);
+    }
+  }
+  const char *type = NULL, *collation = NULL;
+  int required = 0, primary = 0, increment = 0;
+  int rc = sqlite3_table_column_metadata(conn, parts[0], parts[1], parts[2], &type,
+                                         &collation, &required, &primary, &increment);
+  /* Copy both borrowed strings before any further SQLite call. */
+  ZxValue result[] = {zx_number(rc),
+                      type ? zx_utf8(r, type) : zx_null(),
+                      collation ? zx_utf8(r, collation) : zx_null(),
+                      zx_number(required),
+                      zx_number(primary),
+                      zx_number(increment)};
+  return zx_array(r, result, 6);
+}
+
 static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
                               size_t count) {
   (void)self;
@@ -731,6 +761,9 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
   Statement *holder = zx_userdata_data(args[1], &c_statement);
   sqlite3 *conn = db ? db->connection : NULL;
   sqlite3_stmt *s = holder ? holder->stmt : NULL;
+  if (op == ZSQL_TABLE_COLUMN_METADATA) {
+    return statement_table_metadata(r, conn, value);
+  }
   if (op == ZSQL_BLOB_OPEN) {
     return statement_blob_open(r, args[1], conn, i, value);
   }
@@ -753,8 +786,8 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     return zx_number(SQLITE_MISUSE);
   }
   if (global_text || prepare16 || bind16 || op == ZSQL_OPEN || prepare ||
-      op == ZSQL_TXN_STATE || op == ZSQL_DB_READONLY ||
-      op == ZSQL_INDEX || op == ZSQL_TEXT || op == ZSQL_BLOB || op == ZSQL_INT64) {
+      op == ZSQL_TXN_STATE || op == ZSQL_DB_READONLY || op == ZSQL_INDEX ||
+      op == ZSQL_TEXT || op == ZSQL_BLOB || op == ZSQL_INT64) {
     const char *data = value.type == ZX_STRING ? zx_byte_view(r, value) : NULL;
     if (!data) {
       return zx_number(SQLITE_MISUSE);
@@ -870,7 +903,9 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
   case ZSQL_SET_LAST_INSERT_ROWID:
   case ZSQL_BIND_ZEROBLOB64: {
     const char *bytes = value.type == ZX_STRING ? zx_byte_view(r, value) : NULL;
-    if (!bytes || value.heap->length != 8) return zx_number(SQLITE_MISUSE);
+    if (!bytes || value.heap->length != 8) {
+      return zx_number(SQLITE_MISUSE);
+    }
     sqlite3_int64 x = statement_decode_int64(bytes);
     if (op == ZSQL_BIND_ZEROBLOB64) {
       return zx_number(sqlite3_bind_zeroblob64(s, i, (sqlite3_uint64)x));
@@ -880,13 +915,18 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
   }
   case ZSQL_BIND_VALUE: {
     StatementValue *v = zx_userdata_data(value, &c_value);
-    return zx_number(v && v->value ? sqlite3_bind_value(s, i, v->value) : SQLITE_MISUSE);
+    return zx_number(v && v->value ? sqlite3_bind_value(s, i, v->value)
+                                   : SQLITE_MISUSE);
   }
   case ZSQL_DB_STATUS: {
     int current = 0, high = 0;
-    if (!statement_integer(value)) return zx_number(SQLITE_MISUSE);
+    if (!statement_integer(value)) {
+      return zx_number(SQLITE_MISUSE);
+    }
     int rc = sqlite3_db_status(conn, i, &current, &high, value.number != 0);
-    if (rc) return zx_number(rc);
+    if (rc) {
+      return zx_number(rc);
+    }
     ZxValue parts[] = {zx_number(current), zx_number(high)};
     return zx_array(r, parts, 2);
   }
@@ -977,7 +1017,9 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     return result;
   }
   case ZSQL_COLUMN_VALUE:
-    if (i < 0 || i >= sqlite3_data_count(s)) return zx_number(SQLITE_RANGE);
+    if (i < 0 || i >= sqlite3_data_count(s)) {
+      return zx_number(SQLITE_RANGE);
+    }
     return statement_value(r, sqlite3_column_value(s, i), holder, args[1]);
   case ZSQL_FINALIZE:
     statement_clear_values(holder);

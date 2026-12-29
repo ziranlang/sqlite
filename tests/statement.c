@@ -643,6 +643,48 @@ static void utf16_statements(void) {
   assert(!sqlite3_close(db));
 }
 
+static void table_metadata(void) {
+  sqlite3 *db = NULL;
+  const char *type = NULL, *coll = NULL;
+  int nn = -1, pk = -1, ai = -1;
+  assert(!sqlite3_open(":memory:", &db));
+  assert(!sqlite3_exec(db,
+                       "create table t(id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                       "label TEXT COLLATE NOCASE NOT NULL, raw);"
+                       "create view v as select label from t",
+                       NULL, NULL, NULL));
+  assert(!sqlite3_table_column_metadata(db, NULL, "t", "label", &type, &coll, &nn, &pk,
+                                        &ai));
+  assert(!strcmp(type, "TEXT") && !strcmp(coll, "NOCASE") && nn && !pk && !ai);
+  assert(!sqlite3_table_column_metadata(db, "main", "t", "rowid", &type, &coll, &nn,
+                                        &pk, &ai));
+  assert(!strcmp(type, "INTEGER") && !strcmp(coll, "BINARY") && !nn && pk && ai);
+  assert(!sqlite3_table_column_metadata(db, NULL, "t", "raw", &type, NULL, NULL, &pk,
+                                        NULL));
+  assert(!type && !pk);
+  assert(!sqlite3_table_column_metadata(db, NULL, "t", "label", NULL, &coll, NULL, NULL,
+                                        NULL));
+  assert(!strcmp(coll, "NOCASE"));
+  assert(sqlite3_table_column_metadata(db, NULL, "t", "missing", NULL, NULL, NULL, NULL,
+                                       NULL) == SQLITE_ERROR);
+  assert(sqlite3_errcode(db) == SQLITE_ERROR && strstr(sqlite3_errmsg(db), "missing"));
+  assert(sqlite3_table_column_metadata(db, NULL, "v", "label", NULL, NULL, NULL, NULL,
+                                       NULL) == SQLITE_ERROR);
+  assert(sqlite3_table_column_metadata(db, "absent", "t", NULL, NULL, NULL, NULL, NULL,
+                                       NULL) == SQLITE_ERROR);
+  assert(!sqlite3_table_column_metadata(db, NULL, "t", NULL, NULL, NULL, NULL, NULL,
+                                        NULL));
+  assert(sqlite3_errcode(db) == SQLITE_OK);
+  assert(!sqlite3_exec(db, "create temp table t(label BLOB)", NULL, NULL, NULL));
+  assert(!sqlite3_table_column_metadata(db, NULL, "t", "label", &type, NULL, NULL, NULL,
+                                        NULL));
+  assert(!strcmp(type, "BLOB"));
+  assert(!sqlite3_table_column_metadata(db, "main", "t", "label", &type, &coll, NULL,
+                                        NULL, NULL));
+  assert(!strcmp(type, "TEXT") && !strcmp(coll, "NOCASE"));
+  assert(!sqlite3_close(db));
+}
+
 static void database_status(void) {
   sqlite3 *db = NULL;
   sqlite3_stmt *source = NULL, *dest = NULL;
@@ -736,6 +778,7 @@ int main(void) {
   client_data();
   database_images();
   engine_info();
+  table_metadata();
   database_status();
   result_tables();
   scan_statistics();

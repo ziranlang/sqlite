@@ -14,6 +14,17 @@ static void check_values(ZxRuntime *r) {
   const char *sql = "select 11, 22 union all select 33, 44";
   ZxValue reply = request(r, ZSQL_PREPARE, db, 0, zx_byte_string(r, sql, strlen(sql)));
   ZxValue stmt = zx_get(r, reply, zx_number(1));
+  ZxValue names[] = {zx_null(), zx_byte_string(r, "sqlite_schema", 13), zx_null()};
+  ZxValue lookup = zx_array(r, names, 3);
+  assert(request(r, ZSQL_TABLE_COLUMN_METADATA, stmt, 0, lookup).number ==
+         SQLITE_MISUSE);
+  assert(request(r, ZSQL_TABLE_COLUMN_METADATA, db, 0, empty).number == SQLITE_MISUSE);
+  names[1] = zx_null();
+  assert(request(r, ZSQL_TABLE_COLUMN_METADATA, db, 0, zx_array(r, names, 3)).number ==
+         SQLITE_MISUSE);
+  names[1] = zx_byte_string(r, "a\0b", 3);
+  assert(request(r, ZSQL_TABLE_COLUMN_METADATA, db, 0, zx_array(r, names, 3)).number ==
+         SQLITE_MISUSE);
   assert(request(r, ZSQL_SCANSTATUS_RESET, db, 0, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_STMT_EXPLAIN, stmt, 3, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_SCANSTATUS, stmt, 0, empty).number == SQLITE_MISUSE);
@@ -28,14 +39,17 @@ static void check_values(ZxRuntime *r) {
   assert(request(r, ZSQL_MESSAGE16, stmt, 0, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_DB_NAME, stmt, 0, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_COMPILEOPTION_USED, empty, 0, db).number == SQLITE_MISUSE);
-  assert(request(r, ZSQL_COMPLETE16, empty, 0, zx_byte_string(r, "a", 1)).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_COMPLETE16, empty, 0, zx_byte_string(r, "a", 1)).number ==
+         SQLITE_MISUSE);
   assert(request(r, ZSQL_COLUMN_VALUE, stmt, 0, empty).number == SQLITE_RANGE);
   assert(request(r, ZSQL_STEP, stmt, 0, empty).number == SQLITE_ROW);
   assert(request(r, ZSQL_COLUMN_VALUE, stmt, 2, empty).number == SQLITE_RANGE);
   ZxValue first = request(r, ZSQL_COLUMN_VALUE, stmt, 0, empty);
   ZxValue second = request(r, ZSQL_COLUMN_VALUE, stmt, 1, empty);
   assert(request(r, ZSQL_BIND_VALUE, stmt, 1, db).number == SQLITE_MISUSE);
-  assert(request(r, ZSQL_SET_LAST_INSERT_ROWID, db, 0, zx_byte_string(r, "x", 1)).number == SQLITE_MISUSE);
+  assert(
+      request(r, ZSQL_SET_LAST_INSERT_ROWID, db, 0, zx_byte_string(r, "x", 1)).number ==
+      SQLITE_MISUSE);
   assert(request(r, ZSQL_BIND_ZEROBLOB64, stmt, 1, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_DB_STATUS, db, 1, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_STATUS, empty, 0, db).number == SQLITE_MISUSE);
@@ -55,6 +69,7 @@ static void check_values(ZxRuntime *r) {
   assert(request(r, ZSQL_STEP, stmt, 0, empty).number == SQLITE_ROW);
   first = request(r, ZSQL_COLUMN_VALUE, stmt, 0, empty);
   assert(request(r, ZSQL_CLOSE_V2, db, 0, empty).number == SQLITE_OK);
+  assert(request(r, ZSQL_TABLE_COLUMN_METADATA, db, 0, lookup).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_VALUE_INT, first, 0, empty).number == 11);
   assert(request(r, ZSQL_FINALIZE, stmt, 0, empty).number == SQLITE_OK);
   assert(request(r, ZSQL_VALUE_INT, first, 0, empty).number == SQLITE_MISUSE);
@@ -78,6 +93,7 @@ static void check_backup(ZxRuntime *r, ZxValue file) {
   ZxValue b = request(r, ZSQL_BACKUP_INIT, memory, 0, info);
   assert(zx_userdata_data(b, &c_backup));
   assert(request(r, ZSQL_CLOSE_V2, memory, 0, none).number == SQLITE_BUSY);
+  assert(request(r, ZSQL_TABLE_COLUMN_METADATA, memory, 0, none).number == SQLITE_BUSY);
   assert(request(r, ZSQL_SERIALIZE, memory, 0, main_name).number == SQLITE_BUSY);
   assert(request(r, ZSQL_DESERIALIZE, memory, 0, info).number == SQLITE_BUSY);
   assert(request(r, ZSQL_STEP, stmt, 0, none).number == SQLITE_BUSY);
@@ -96,7 +112,8 @@ static void check_backup(ZxRuntime *r, ZxValue file) {
   assert(request(r, ZSQL_BACKUP_FINISH, b, 0, none).number == SQLITE_READONLY);
   assert(request(r, ZSQL_ERROR, file, 0, none).number == SQLITE_READONLY);
   assert(request(r, ZSQL_CLOSE, memory, 0, none).number == SQLITE_OK);
-  assert(request(r, ZSQL_BACKUP_INIT, file, 0, zx_array(r, parts, 3)).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_BACKUP_INIT, file, 0, zx_array(r, parts, 3)).number ==
+         SQLITE_MISUSE);
 }
 
 /* Leave a partially stepped backup for the runtime finalizers. */
@@ -122,8 +139,7 @@ static void check_images(ZxRuntime *r, ZxValue file) {
   conn.reopening = 1;
   assert(statement_authorize(&conn, SQLITE_ATTACH, "x", NULL, NULL, "trigger") ==
          SQLITE_DENY);
-  assert(statement_authorize(&conn, SQLITE_ATTACH, "x", NULL, NULL, NULL) ==
-         SQLITE_OK);
+  assert(statement_authorize(&conn, SQLITE_ATTACH, "x", NULL, NULL, NULL) == SQLITE_OK);
   assert(statement_authorize(&conn, SQLITE_ATTACH, "x", NULL, NULL, NULL) ==
          SQLITE_DENY);
   ZxValue none = zx_void();
@@ -181,7 +197,8 @@ static void check_images(ZxRuntime *r, ZxValue file) {
 static void check_file(ZxRuntime *r, const char *path) {
   sqlite3 *fixture = NULL;
   assert(sqlite3_open(path, &fixture) == SQLITE_OK);
-  assert(sqlite3_exec(fixture, "create table logs(id); insert into logs values(zeroblob(4))",
+  assert(sqlite3_exec(fixture,
+                      "create table logs(id); insert into logs values(zeroblob(4))",
                       NULL, NULL, NULL) == SQLITE_OK);
   assert(!sqlite3_close(fixture));
   ZxValue name = zx_byte_string(r, path, strlen(path));

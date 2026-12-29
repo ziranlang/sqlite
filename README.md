@@ -160,6 +160,13 @@ SQLite engine. Counters and peak resets apply to the whole engine, including
 other connections. They exclude ZX allocations. Builds with memory tracking
 disabled can report zero. The 64-bit results reuse the row ID byte encoding.
 
+`sqlite3_table_column_metadata` calls the linked SQLite engine. Pass a null
+schema for unqualified lookup or a null column to check table existence.
+Each output is optional. Copy the declared type and collation before calling
+another SQLite API. The connection frees both copies on the next lookup or
+close. Missing columns and views return `SQLITE_ERROR` with diagnostics from
+`sqlite3_errmsg`.
+
 Use `sqlite3_txn_state` and `sqlite3_db_readonly` for schema state and
 `sqlite3_db_status` for connection counters. `sqlite3_db_cacheflush` and
 `sqlite3_db_release_memory` act on that connection. `sqlite3_interrupt` can

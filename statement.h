@@ -120,6 +120,8 @@ typedef struct sqlite3 {
   zx_value handle;
   char *message;
   unsigned short *message16;
+  char *table_type;
+  char *table_collation;
   ZsqlName *schemas;
   ZsqlClientData *clients;
   int error;
@@ -475,6 +477,8 @@ static inline void zsql_release_closed(sqlite3 *db) {
     }
     zsql_image_release(db);
     zsql_free_names(db->schemas);
+    free(db->table_type);
+    free(db->table_collation);
     free(db->message16);
     free(db->message);
     free(db);
@@ -851,6 +855,49 @@ static inline int sqlite3_txn_state(sqlite3 *db, const char *schema) {
 static inline int sqlite3_db_readonly(sqlite3 *db, const char *schema) {
   return (int)zxv_as_number(zsql_send(ZSQL_DB_READONLY, db->handle, schema != NULL,
                                       schema ? schema : "", -1));
+}
+
+static inline int sqlite3_table_column_metadata(sqlite3 *db, const char *schema,
+                                                const char *table, const char *column,
+                                                const char **type,
+                                                const char **collation, int *required,
+                                                int *primary, int *increment) {
+  if (!db || db->error || db->closing || !table) {
+    return SQLITE_MISUSE;
+  }
+  zx_value names[3] = {schema ? zxv_bytes_from(schema, strlen(schema)) : zxv_null(),
+                       zxv_bytes_from(table, strlen(table)),
+                       column ? zxv_bytes_from(column, strlen(column)) : zxv_null()};
+  zx_value result =
+      zsql_call(ZSQL_TABLE_COLUMN_METADATA, db->handle, 0, zxv_array_from(names, 3));
+  if (zxv_is_number(result)) {
+    return (int)zxv_as_number(result);
+  }
+  free(db->table_type);
+  free(db->table_collation);
+  zx_value t = zsql_item(result, 1), c = zsql_item(result, 2);
+  db->table_type = type && zxv_is_string(t) ? zxv_utf8(t) : NULL;
+  db->table_collation = collation && zxv_is_string(c) ? zxv_utf8(c) : NULL;
+  if (type) {
+    *type = db->table_type;
+  }
+  if (collation) {
+    *collation = db->table_collation;
+  }
+  if ((type && zxv_is_string(t) && !*type) ||
+      (collation && zxv_is_string(c) && !*collation)) {
+    return SQLITE_NOMEM;
+  }
+  if (required) {
+    *required = (int)zxv_as_number(zsql_item(result, 3));
+  }
+  if (primary) {
+    *primary = (int)zxv_as_number(zsql_item(result, 4));
+  }
+  if (increment) {
+    *increment = (int)zxv_as_number(zsql_item(result, 5));
+  }
+  return (int)zxv_as_number(zsql_item(result, 0));
 }
 
 static inline int sqlite3_db_cacheflush(sqlite3 *db) {
