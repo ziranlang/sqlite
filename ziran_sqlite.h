@@ -280,4 +280,5 @@ static inline void sqlite3_free(void *p) {
 #include "statement.h"
 #endif
 #include "ziran_sqlite_str.h"
+#include "ziran_sqlite_filename.h"
 #endif

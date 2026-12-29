@@ -10,7 +10,96 @@
 #endif
 #endif
 
+static int filenames(void) {
+  char db[] = "倉庫.db";
+  char first[] = "first";
+  const char *params[] = {"key", first, "key", "second", "KEY", "upper", "empty", ""};
+  sqlite3_filename file = sqlite3_create_filename(db, "journal", "wal", 4, params);
+  if (!file) {
+    return 1;
+  }
+  db[0] = first[0] = 'x';
+  const char *names[] = {file, sqlite3_filename_journal(file),
+                         sqlite3_filename_wal(file)};
+  for (int i = 0; i < 3; ++i) {
+    const char *f = names[i];
+    printf("%s %s %s %s %s %s\n", sqlite3_filename_database(f),
+           sqlite3_filename_journal(f), sqlite3_filename_wal(f),
+           sqlite3_uri_parameter(f, "key"), sqlite3_uri_parameter(f, "KEY"),
+           sqlite3_uri_parameter(f, "empty"));
+    for (int j = -1; j <= 4; ++j) {
+      const char *key = sqlite3_uri_key(f, j);
+      puts(key ? key : "absent");
+    }
+  }
+  sqlite3_free_filename(file);
+  sqlite3_free_filename(NULL);
+  file = sqlite3_create_filename("", "", "", 0, NULL);
+  if (!file || sqlite3_uri_key(file, 0) || sqlite3_uri_parameter(file, "key") ||
+      sqlite3_filename_wal(NULL) || sqlite3_filename_journal(NULL) ||
+      sqlite3_filename_database(NULL) || sqlite3_uri_key(NULL, 0)) {
+    return 2;
+  }
+  sqlite3_free_filename(file);
+  const char *cases[] = {"",
+                         "no",
+                         "YES",
+                         "OfF",
+                         "on",
+                         "TRUE",
+                         "false",
+                         "normal",
+                         "1x",
+                         "-1",
+                         "+1",
+                         "0",
+                         "000",
+                         "  +97 ",
+                         " 0x10",
+                         "0x",
+                         "0x10",
+                         "0xZ",
+                         "0x7fffffff",
+                         "2147483648",
+                         "0x80000000",
+                         "0xFFFFFFFFFFFFFFFF",
+                         "0x10000000000000000",
+                         "0X00000000000000000000000000001",
+                         "9223372036854775807",
+                         "9223372036854775808",
+                         "-9223372036854775808",
+                         "-9223372036854775809",
+                         "123.4",
+                         "5e9",
+                         "1 2",
+                         "\r21",
+                         "21\r4",
+                         "21\f",
+                         "0012abc",
+                         "10_1",
+                         "2147483647z",
+                         "0x00000000001z",
+                         "0xf000000000000001",
+                         "\t-42\n"};
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+    const char *args[] = {"value", cases[i]};
+    file = sqlite3_create_filename("data", "j", "w", 1, args);
+    if (!file) {
+      return 3;
+    }
+    printf("%d %d %lld %lld\n", sqlite3_uri_boolean(file, "value", 0),
+           sqlite3_uri_boolean(file, "value", -1),
+           sqlite3_uri_int64(file, "value", -79),
+           sqlite3_uri_int64(file, "other", 123));
+    sqlite3_free_filename(file);
+  }
+  return 0;
+}
+
 int main(void) {
+  if (filenames()) {
+    return 1;
+  }
 #ifdef TEST_SQLITE_REFERENCE
   if (sqlite3_libversion_number() != 3050004) {
     return 1;
