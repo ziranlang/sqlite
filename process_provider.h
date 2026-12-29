@@ -11,6 +11,7 @@ static void op_connection(int64_t *at) {
     at[0] = sqlite3_db_mutex(db) != NULL;
   } else {
 #if SQLITE_VERSION_NUMBER >= 3050000
+    ENGINE_NEED(sqlite3_setlk_timeout, "sqlite3_setlk_timeout");
     at[0] = sqlite3_setlk_timeout(db, (int)at[2], (int)at[3]);
 #else
     engine_missing("sqlite3_setlk_timeout");
@@ -287,7 +288,7 @@ static int auto_run(int index, sqlite3 *db, char **error) {
     return SQLITE_OK;
   }
   c->db.connection = db;
-  int rc = sqlite3_set_authorizer(db, statement_authorize, c);
+  int rc = connection_rules(c);
   int64_t at[] = {0, 0};
   if (!rc) {
     rc = engine_run(guest, ZSQL_EVENT, at, 2) ? (int)at[0] : SQLITE_ERROR;

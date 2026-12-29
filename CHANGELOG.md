@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Start with system SQLite libraries older than 3.50, which lack `sqlite3_setlk_timeout`.
+- Write file systems, virtual tables and R*Tree queries in C99 on ZX.
+- Record, apply, invert, join and rebase changesets with the session extension from C99 on ZX.
+- Use snapshots, mutexes, file controls, engine settings and automatic extensions from C99 on ZX.
 - Write SQL functions, aggregates, window functions, collations and connection hooks in C99 on ZX.
 - Open files for writing and shared in-memory databases with `sqlite3_open_v2` from C99 on ZX.
 - Run every statement in `sqlite3_exec` text after an empty one, and return its real error code.

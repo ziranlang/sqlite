@@ -24,6 +24,8 @@
 #ifndef SQLITE_ENABLE_RTREE
 #define SQLITE_ENABLE_RTREE 1
 #endif
+/* Added in 3.50. A packaged app can meet an older system library. */
+#pragma weak sqlite3_setlk_timeout
 #pragma weak sqlite3_aggregate_count
 #pragma weak sqlite3_expired
 #pragma weak sqlite3_transfer_bindings

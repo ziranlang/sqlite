@@ -284,5 +284,8 @@ static inline void sqlite3_free(void *p) {
 #if !__STDC_HOSTED__ && !defined(__GNUC__) && !defined(__clang__) && !defined(_MSC_VER)
 #include "engine.h"
 #include "functions.h"
+#include "vfs.h"
+#include "vtab.h"
+#include "session.h"
 #endif
 #endif

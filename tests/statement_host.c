@@ -11,7 +11,8 @@ static ZxValue open_request(ZxRuntime *r, int flags, ZxValue path) {
   char *name = zx_to_utf8(r, path);
   EngineFrame f;
   engine_enter(r, &f);
-  ZxValue result = connection_start(r, name, 0, flags, NULL, 0);
+  int error = 0;
+  ZxValue result = connection_start(r, name, 0, flags, NULL, 0, &error);
   engine_leave(&f);
   free(name);
   return result;

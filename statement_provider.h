@@ -17,6 +17,7 @@ typedef struct {
   int memory;
   int readonly;
   int reopening;
+  int ruled;
   /* Functions of the ZX program that SQLite calls, and what they can use. */
   ZxRuntime *runtime;
   struct EngineCall *calls;
@@ -248,17 +249,28 @@ static int statement_authorize(void *ctx, int action, const char *a, const char 
   return SQLITE_OK;
 }
 
-/* Finish an open or release a failed one. */
-static int connection_prepare(StatementConnection *c, int rc) {
+/* The provider's own functions and rules come first, so that an automatic extension of
+ * the program can replace a function but not lift a rule. */
+static int connection_rules(StatementConnection *c) {
   sqlite3 *db = c->db.connection;
-  if (!rc) {
-    rc = sql_text_register(db);
+  if (c->ruled) {
+    return SQLITE_OK;
   }
+  int rc = sql_text_register(db);
   if (!rc) {
     rc = sqlite3_exec(db, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL);
   }
   if (!rc) {
     rc = sqlite3_set_authorizer(db, statement_authorize, c);
+  }
+  c->ruled = !rc;
+  return rc;
+}
+
+/* Finish an open or release a failed one. */
+static int connection_prepare(StatementConnection *c, int rc) {
+  if (!rc) {
+    rc = connection_rules(c);
   }
   if (rc) {
     database_release(&c->db);

@@ -156,6 +156,7 @@ typedef struct sqlite3 {
   struct sqlite3_value *lent;
   ZsqlClientData *clients;
   int error;
+  int system_error;
   struct sqlite3_stmt *first;
   int blobs;
   int closing;
@@ -292,7 +293,7 @@ static inline const char *sqlite3_db_name(sqlite3 *db, int i) {
 }
 
 static inline int sqlite3_system_errno(sqlite3 *db) {
-  return zsql_status(ZSQL_SYSTEM_ERRNO, db->handle, 0);
+  return db->error ? db->system_error : zsql_status(ZSQL_SYSTEM_ERRNO, db->handle, 0);
 }
 
 static inline ZsqlClientData **zsql_client_slot(sqlite3 *db, const char *name) {

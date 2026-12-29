@@ -114,15 +114,17 @@ functions are available through the database methods and the C99 provider.
 Include `<sqlite3.h>` and see `tests/statement.c` for a runnable caller. The
 `sqlite.statement` provider reuses the host SQLite engine (public domain,
 3.38 or newer for `sqlite3_error_offset`). Only the provider holds native
-pointers. Use `sqlite3_open(":memory:", &db)` for writes. File connections
-require `sqlite3_open_v2` with `SQLITE_OPEN_READONLY`, a checked absolute path
-and a null VFS. SQL cannot attach databases or redirect temporary storage.
+pointers. `sqlite3_open` and `sqlite3_open_v2` accept `:memory:`, in-memory URI
+names such as `file:shared?mode=memory&cache=shared`, or the absolute path of a
+regular file. The path rules of `openAt` apply, so `..`, relative names and
+symbolic links return `SQLITE_CANTOPEN`. A file system written in the program
+accepts its own names. SQL cannot attach databases or redirect temporary storage.
 
 `sqlite3_open16` accepts a nul-terminated UTF-16 `:memory:` name, including
 an optional byte-order mark. The provider validates the full name before calling
 [SQLite 3.50.4 sqlite3_open16](https://github.com/sqlite/sqlite/blob/version-3.50.4/src/main.c)
-so the new database defaults to native-endian UTF-16. Like `sqlite3_open`,
-it requests writable access, so file paths return `SQLITE_CANTOPEN`.
+so the new database defaults to native-endian UTF-16. File paths return
+`SQLITE_CANTOPEN`.
 
 `sqlite3_set_clientdata` attaches a named application pointer to a connection.
 Use `sqlite3_get_clientdata` with the same case-sensitive name. Pass NULL as the
@@ -176,7 +178,7 @@ close. Missing columns and views return `SQLITE_ERROR` with diagnostics from
 The statement provider calls the linked SQLite engine for `sqlite3_wal_checkpoint`,
 `sqlite3_wal_checkpoint_v2` and `sqlite3_wal_autocheckpoint`. The v2 call returns
 both optional frame counts even on a busy checkpoint. In-memory databases have
-no WAL and report -1 for both counts. File connections remain read-only.
+no WAL and report -1 for both counts.
 
 Use `sqlite3_txn_state` and `sqlite3_db_readonly` for schema state and
 `sqlite3_db_status` for connection counters. `sqlite3_db_cacheflush` and
@@ -232,8 +234,7 @@ transfers ownership even on failure. Use it with `SQLITE_DESERIALIZE_RESIZEABLE`
 for growth beyond the initial capacity. `SQLITE_DESERIALIZE_READONLY` blocks writes.
 
 Use `sqlite3_backup_init(dest, "main", src, "main")` with two independent
-connections. The provider uses SQLite’s online backup engine directly. File
-sources stay read-only. Use an in-memory destination and leave it idle until
+connections. The provider uses SQLite’s online backup engine directly. Use an in-memory destination and leave it idle until
 `sqlite3_backup_finish`. Call `sqlite3_backup_step` with a page count or -1
 for all remaining pages. Check `sqlite3_backup_remaining` and
 `sqlite3_backup_pagecount` after stepping. Finish every successful init, even
@@ -272,6 +273,35 @@ or set `SQLITE_HOME` to a build with column metadata and scan statistics. Run `p
 here to exercise the same C caller against
 native SQLite and the registered ZX provider, then check permission failures,
 invalid requests and stale handles directly on the provider.
+
+### Callbacks written in C99
+
+`sqlite.engine` passes the remaining calls to SQLite and runs the functions of
+the program when SQLite asks for them. Pointers in structs and arguments always
+belong to ZX memory. Copy borrowed values before the callback returns.
+
+| Interface | Notes |
+| --- | --- |
+| Functions, aggregates, window functions, collations, auxiliary data | Includes pointer values, subtypes and `sqlite3_collation_needed` |
+| Commit, rollback, update, WAL, busy, progress, trace, authorizer and preupdate hooks | The rules of the provider run before an authorizer of the program |
+| `sqlite3_vfs` | Version 2 fields and version 1 file methods. Shared memory and mapped pages need host pointers, so use rollback journals or exclusive locking |
+| `sqlite3_module` | Version 4 without `xShadowName`, which receives neither a table nor a connection |
+| `sqlite3_auto_extension` | Eight entry points per thread. They see connections that the same image opens, and the third argument is NULL |
+| Sessions, changesets, changegroups and rebasers | `sqlite3_close` returns `SQLITE_BUSY` while a session exists. SQLite itself leaves the session dangling |
+| `sqlite3_config` | Options with plain numbers and `SQLITE_CONFIG_LOG`. Options that install allocators, mutexes or page caches return `SQLITE_ERROR` |
+| `sqlite3_vfs_find` | File systems of the host show their name, limits, clock and random source. Their file methods return errors, since the provider checks and opens those files |
+
+`sqlite3_load_extension` and `sqlite3_enable_load_extension` are not declared.
+They would load native code into the host process. The Windows directory calls,
+the mutex assertions of debug builds, `sqlite3_activate_cerod` and three
+deprecated functions without any effect are also absent.
+
+A SQLite library can lack optional parts or newer functions. The provider still
+starts, and a call to a missing one raises a ZX error that names it. Run
+`python3 -B tests/library.py` to check the provider against the library of the
+Linux distribution. `tests/statement.py` compiles `functions.c`, `hooks.c`,
+`engine.c`, `vfs.c`, `vtab.c` and `session.c` natively and for ZX, runs both and
+compares what they print.
 
 ### Filename metadata
 

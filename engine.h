@@ -216,6 +216,7 @@ static inline int zsql_open(const void *path, sqlite3 **out, int flags, const ch
   int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(path), flags, ZSQL_ADDRESS(vfs),
                             ZSQL_ADDRESS(&db->handle), wide};
   db->error = (int)zsql_engine(ZSQL_ENGINE_OPEN, at);
+  db->system_error = (int)at[4];
   *zsql_opening() = outer;
   return db->error;
 }

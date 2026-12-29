@@ -645,8 +645,9 @@ static void op_hook(int64_t *at) {
     rc = sqlite3_busy_handler(db, call ? hook_busy : NULL, call);
     break;
   case ZSQL_HOOK_AUTHORIZER:
-    /* Registering again also expires the prepared statements. */
-    rc = sqlite3_set_authorizer(db, statement_authorize, c);
+    /* As in SQLite, a new authorizer expires the prepared statements and a removed
+     * one does not. */
+    rc = call ? sqlite3_set_authorizer(db, statement_authorize, c) : SQLITE_OK;
     break;
 #ifndef SQLITE_OMIT_DEPRECATED
   case ZSQL_HOOK_TRACE:

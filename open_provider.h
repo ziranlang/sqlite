@@ -90,7 +90,7 @@ static int open_file(SqliteDatabase *db, char *path, int flags) {
 /* Open NAME and keep the connection at HANDLE when it is not zero. The name must
  * stay in memory, use a file system written in ZX or be a checked absolute path. */
 static ZxValue connection_start(ZxRuntime *r, char *name, int wide, int flags,
-                                const char *vfs, uint32_t handle) {
+                                const char *vfs, uint32_t handle, int *system_error) {
   const int allowed = SQLITE_OPEN_READONLY | SQLITE_OPEN_READWRITE |
                       SQLITE_OPEN_CREATE | SQLITE_OPEN_URI | SQLITE_OPEN_MEMORY |
                       SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_FULLMUTEX |
@@ -119,7 +119,7 @@ static ZxValue connection_start(ZxRuntime *r, char *name, int wide, int flags,
     engine_opening = (EngineOpening){c, r};
   }
   SqliteDatabase *db = &c->db;
-  sqlite3_vfs *system = sqlite3_vfs_find(vfs);
+  sqlite3_vfs *files = sqlite3_vfs_find(vfs);
   int rc = SQLITE_CANTOPEN;
   int plain = !(flags & SQLITE_OPEN_URI) || strncmp(name, "file:", 5);
   int memdb = vfs && !strcmp(vfs, "memdb");
@@ -131,10 +131,10 @@ static ZxValue connection_start(ZxRuntime *r, char *name, int wide, int flags,
       c->memory = 1;
       rc = sqlite3_open16(name, &db->connection);
     }
-  } else if (system && vfs_is_guest(system)
+  } else if (files && vfs_is_guest(files)
                  ? !strchr(name, '%') && !strstr(name, "vfs=") && !strstr(name, "mode=")
                  : memory && (!vfs || memdb)) {
-    c->memory = !vfs_is_guest(system);
+    c->memory = !vfs_is_guest(files);
     c->readonly = access == SQLITE_OPEN_READONLY;
     rc = sqlite3_open_v2(name, &db->connection, flags, vfs);
   } else if (!vfs && plain) {
@@ -146,21 +146,26 @@ static ZxValue connection_start(ZxRuntime *r, char *name, int wide, int flags,
 #endif
   }
   engine_opening = outer;
+  *system_error = db->connection ? sqlite3_system_errno(db->connection) : 0;
   rc = connection_prepare(c, rc);
   r->roots = roots.parent;
   return rc ? zx_number(rc) : result;
 }
 
-/* at: name, flags, file system, handle, whether the name is UTF-16 */
+/* at: name, flags, file system, handle, whether the name is UTF-16, returns the result
+ * code and in the last slot the system's error number */
 static void op_open(int64_t *at) {
   int wide = at[0] && at[4] ? (int)engine_units(at[0]) : 0;
   char *name = at[4] ? engine_text16(at[0]) : engine_text(at[0]);
   uint32_t handle = (uint32_t)at[3];
+  int error = 0;
   if (!name || (at[4] && !wide)) {
     at[0] = SQLITE_CANTOPEN;
+    at[4] = 0;
     return;
   }
   ZxValue result = connection_start(engine_frame->runtime, name, wide, (int)at[1],
-                                    engine_text(at[2]), handle);
+                                    engine_text(at[2]), handle, &error);
+  at[4] = error;
   at[0] = result.type == ZX_NUMBER ? (int64_t)result.number : SQLITE_OK;
 }
