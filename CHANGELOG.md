@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Format allocated strings and bounded buffers with the SQLite printf family in C99 and ZX.
+
 - Inspect SQLite versions, build options, schema names and system errors, and read UTF-16 diagnostics on ZX.
 
 - Build a verified SQLite 3.50.4 Linux library with full-text search, spatial indexes and inspection tables.

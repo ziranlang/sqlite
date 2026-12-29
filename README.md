@@ -146,6 +146,13 @@ Release the whole result with `sqlite3_free_table`, and release error strings
 with `sqlite3_free`. The C99 allocator also accepts `sqlite3_malloc` and
 `sqlite3_realloc` with their 64-bit size variants.
 
+`sqlite3_mprintf` and `sqlite3_vmprintf` return owned strings, including for
+empty output. Release them with `sqlite3_free`. `sqlite3_snprintf` and
+`sqlite3_vsnprintf` take the buffer size first and return the supplied buffer.
+The shared C99 builder implements SQLite quoting, Unicode `%c`, floating-point
+formatting and `%z` ownership. Run `python3 tests/str.py` to compare output
+with the reference engine on native C99 and ZX.
+
 `sqlite3_prepare16`, `sqlite3_prepare16_v2` and `sqlite3_prepare16_v3` return
 an SQL tail in the caller’s original buffer. Pass byte lengths to these calls,
 `sqlite3_bind_text16` and `sqlite3_bind_text64`. Negative lengths on the signed
