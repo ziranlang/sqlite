@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Support SQLite string comparisons, LIKE, GLOB, SQL completion and keyword lookup in portable C99.
+
 - Open named databases, independent files and immutable imports on Windows.
 
 - Open databases below linked parent directories, as Android's `/data/user/0`, and create
