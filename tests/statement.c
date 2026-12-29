@@ -114,7 +114,57 @@ static void incremental_blobs(void) {
   assert(!sqlite3_blob_close(b));
 }
 
+static void column_values(void) {
+  sqlite3 *db = NULL;
+  sqlite3_stmt *s = NULL;
+  assert(!sqlite3_open(":memory:", &db));
+  assert(!sqlite3_prepare_v2(
+      db, "select ?1, '42.5', x'ff0078', NULL, 'Aé', '', 9007199254740993", -1, &s,
+      NULL));
+  assert(!sqlite3_bind_int(s, 1, -17));
+  assert(sqlite3_step(s) == SQLITE_ROW);
+  sqlite3_value *v = sqlite3_value_dup(sqlite3_column_value(s, 0));
+  assert(v && sqlite3_value_frombind(v) && !sqlite3_value_nochange(v));
+  assert(sqlite3_value_type(v) == SQLITE_INTEGER && sqlite3_value_int(v) == -17);
+  assert(!sqlite3_value_subtype(v) &&
+         !strcmp((const char *)sqlite3_value_text(v), "-17"));
+  sqlite3_value_free(v);
+  v = sqlite3_value_dup(sqlite3_column_value(s, 1));
+  assert(sqlite3_value_type(v) == SQLITE_TEXT &&
+         sqlite3_value_encoding(v) == SQLITE_UTF8);
+  assert(sqlite3_value_numeric_type(v) == SQLITE_FLOAT &&
+         sqlite3_value_double(v) == 42.5);
+  sqlite3_value_free(v);
+  sqlite3_value *binary = sqlite3_value_dup(sqlite3_column_value(s, 2));
+  v = sqlite3_value_dup(sqlite3_column_value(s, 3));
+  assert(v && sqlite3_value_type(v) == SQLITE_NULL && !sqlite3_value_text(v));
+  assert(!sqlite3_value_blob(v) && !sqlite3_value_bytes(v));
+  sqlite3_value_free(v);
+  v = sqlite3_value_dup(sqlite3_column_value(s, 4));
+  assert(!memcmp(sqlite3_value_text16le(v), "A\0\351\0\0\0", 6));
+  assert(!memcmp(sqlite3_value_text16be(v), "\0A\0\351\0\0", 6));
+  assert(sqlite3_value_text16(v) && sqlite3_value_bytes16(v) == 4);
+  assert(!memcmp(sqlite3_value_text(v), "A\303\251", 4));
+  sqlite3_value_free(v);
+  v = sqlite3_value_dup(sqlite3_column_value(s, 5));
+  assert(sqlite3_value_text(v) && !sqlite3_value_bytes(v));
+  sqlite3_value_free(v);
+  v = sqlite3_value_dup(sqlite3_column_value(s, 6));
+  assert(sqlite3_step(s) == SQLITE_DONE);
+  assert(!sqlite3_reset(s) && sqlite3_step(s) == SQLITE_ROW);
+  assert(sqlite3_column_value(s, 0));
+  assert(!sqlite3_close_v2(db) && !sqlite3_finalize(s));
+  assert(sqlite3_value_int64(v) == 9007199254740993LL);
+  sqlite3_value_free(v);
+  assert(sqlite3_value_bytes(binary) == 3 &&
+         !memcmp(sqlite3_value_blob(binary), "\377\0x", 3));
+  sqlite3_value_free(binary);
+  assert(!sqlite3_value_dup(NULL));
+  sqlite3_value_free(NULL);
+}
+
 int main(void) {
+  column_values();
   incremental_blobs();
   connection_state();
   sqlite3 *db = NULL;

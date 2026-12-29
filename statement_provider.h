@@ -6,10 +6,68 @@ static const ZxClass c_connection = {"SQLiteConnection", database_finalize, NULL
 
 typedef struct {
   sqlite3_stmt *stmt;
+  struct StatementValue *values;
 } Statement;
+
+/* sqlite3_column_value returns an unprotected value. Only pass it to
+ * sqlite3_value_dup. Invalidate the protected row copies in either GC order. */
+typedef struct StatementValue {
+  sqlite3_value *value;
+  struct StatementValue *next;
+  struct StatementValue **link;
+} StatementValue;
+
+static void value_invalidate(StatementValue *v) {
+  if (v->link) {
+    *v->link = v->next;
+    if (v->next) {
+      v->next->link = v->link;
+    }
+    v->link = NULL;
+    v->next = NULL;
+  }
+  sqlite3_value_free(v->value);
+  v->value = NULL;
+}
+
+static void value_release(void *data) {
+  value_invalidate(data);
+  free(data);
+}
+
+static const ZxClass c_value = {"SQLiteValue", value_release, NULL};
+
+static void statement_clear_values(Statement *s) {
+  while (s->values) {
+    value_invalidate(s->values);
+  }
+}
+
+static ZxValue statement_value(ZxRuntime *r, sqlite3_value *source, Statement *owner,
+                               ZxValue parent) {
+  StatementValue *v = calloc(1, sizeof *v);
+  if (!v) {
+    return zx_number(SQLITE_NOMEM);
+  }
+  v->value = sqlite3_value_dup(source);
+  if (!v->value) {
+    free(v);
+    return zx_number(SQLITE_NOMEM);
+  }
+  if (owner) {
+    v->link = &owner->values;
+    v->next = owner->values;
+    if (v->next) {
+      v->next->link = &v->next;
+    }
+    owner->values = v;
+  }
+  return zx_userdata(r, &c_value, v, parent);
+}
 
 static void statement_release(void *data) {
   Statement *s = data;
+  statement_clear_values(s);
   sqlite3_finalize(s->stmt);
   free(s);
 }
@@ -195,6 +253,64 @@ static ZxValue statement_blob_call(ZxRuntime *r, int op, ZxValue handle, int off
   return result;
 }
 
+static ZxValue statement_value_call(ZxRuntime *r, int op, ZxValue handle) {
+  StatementValue *item = zx_userdata_data(handle, &c_value);
+  if (!item || !item->value) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  sqlite3_value *v = item->value;
+  const void *p;
+  switch (op) {
+  case ZSQL_VALUE_DUP:
+    return statement_value(r, v, NULL, zx_void());
+  case ZSQL_VALUE_FREE:
+    if (item->link) {
+      return zx_number(SQLITE_MISUSE);
+    }
+    value_invalidate(item);
+    return zx_number(SQLITE_OK);
+  case ZSQL_VALUE_INT64:
+    return statement_int64(r, sqlite3_value_int64(v));
+  case ZSQL_VALUE_INT:
+    return zx_number(sqlite3_value_int(v));
+  case ZSQL_VALUE_DOUBLE:
+    return zx_number(sqlite3_value_double(v));
+  case ZSQL_VALUE_TYPE:
+    return zx_number(sqlite3_value_type(v));
+  case ZSQL_VALUE_NUMERIC_TYPE:
+    return zx_number(sqlite3_value_numeric_type(v));
+  case ZSQL_VALUE_BYTES:
+    return zx_number(sqlite3_value_bytes(v));
+  case ZSQL_VALUE_BYTES16:
+    return zx_number(sqlite3_value_bytes16(v));
+  case ZSQL_VALUE_SUBTYPE:
+    return zx_number(sqlite3_value_subtype(v));
+  case ZSQL_VALUE_NOCHANGE:
+    return zx_number(sqlite3_value_nochange(v));
+  case ZSQL_VALUE_FROMBIND:
+    return zx_number(sqlite3_value_frombind(v));
+#if SQLITE_VERSION_NUMBER >= 3040000
+  case ZSQL_VALUE_ENCODING:
+    return zx_number(sqlite3_value_encoding(v));
+#endif
+  case ZSQL_VALUE_BLOB:
+  case ZSQL_VALUE_TEXT:
+    p = op == ZSQL_VALUE_BLOB ? sqlite3_value_blob(v) : sqlite3_value_text(v);
+    return p ? zx_numeric_array(r, ZX_TA_U8, p, (size_t)sqlite3_value_bytes(v))
+             : zx_void();
+  case ZSQL_VALUE_TEXT16:
+  case ZSQL_VALUE_TEXT16LE:
+  case ZSQL_VALUE_TEXT16BE:
+    p = op == ZSQL_VALUE_TEXT16LE   ? sqlite3_value_text16le(v)
+        : op == ZSQL_VALUE_TEXT16BE ? sqlite3_value_text16be(v)
+                                    : sqlite3_value_text16(v);
+    return p ? zx_numeric_array(r, ZX_TA_U8, p, (size_t)sqlite3_value_bytes16(v))
+             : zx_void();
+  default:
+    return zx_number(SQLITE_MISUSE);
+  }
+}
+
 static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
                               size_t count) {
   (void)self;
@@ -203,6 +319,9 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
   }
   int op = (int)args[0].number, i = (int)args[2].number;
   ZxValue value = args[3];
+  if (op >= ZSQL_VALUE_TYPE && op <= ZSQL_VALUE_FREE) {
+    return statement_value_call(r, op, args[1]);
+  }
   if (op == ZSQL_SLEEP) {
     return zx_number(sqlite3_sleep(i));
   }
@@ -274,6 +393,7 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
           rc = SQLITE_NOMEM;
         } else {
           item->stmt = stmt;
+          item->values = NULL;
           handle = zx_userdata(r, &c_statement, item, args[1]);
         }
       }
@@ -356,12 +476,18 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     sqlite3_free(text);
     return result;
   }
+  case ZSQL_COLUMN_VALUE:
+    if (i < 0 || i >= sqlite3_data_count(s)) return zx_number(SQLITE_RANGE);
+    return statement_value(r, sqlite3_column_value(s, i), holder, args[1]);
   case ZSQL_FINALIZE:
+    statement_clear_values(holder);
     holder->stmt = NULL;
     return zx_number(sqlite3_finalize(s));
   case ZSQL_RESET:
+    statement_clear_values(holder);
     return zx_number(sqlite3_reset(s));
   case ZSQL_STEP:
+    statement_clear_values(holder);
     return zx_number(sqlite3_step(s));
   case ZSQL_CLEAR:
     return zx_number(sqlite3_clear_bindings(s));

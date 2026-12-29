@@ -7,6 +7,39 @@ static ZxValue request(ZxRuntime *r, int op, ZxValue handle, int i, ZxValue payl
   return zx_call(r, zx_native(r, zx_utf8(r, "sqlite.statement")), args, 4);
 }
 
+static void check_values(ZxRuntime *r) {
+  ZxValue empty = zx_void();
+  ZxValue db = request(r, ZSQL_OPEN, empty, SQLITE_OPEN_READWRITE,
+                       zx_byte_string(r, ":memory:", 8));
+  const char *sql = "select 11, 22 union all select 33, 44";
+  ZxValue reply = request(r, ZSQL_PREPARE, db, 0, zx_byte_string(r, sql, strlen(sql)));
+  ZxValue stmt = zx_get(r, reply, zx_number(1));
+  assert(request(r, ZSQL_COLUMN_VALUE, stmt, 0, empty).number == SQLITE_RANGE);
+  assert(request(r, ZSQL_STEP, stmt, 0, empty).number == SQLITE_ROW);
+  assert(request(r, ZSQL_COLUMN_VALUE, stmt, 2, empty).number == SQLITE_RANGE);
+  ZxValue first = request(r, ZSQL_COLUMN_VALUE, stmt, 0, empty);
+  ZxValue second = request(r, ZSQL_COLUMN_VALUE, stmt, 1, empty);
+  assert(request(r, ZSQL_VALUE_FREE, first, 0, empty).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_VALUE_INT, first, 0, empty).number == 11);
+  assert(request(r, ZSQL_VALUE_DUP, stmt, 0, empty).number == SQLITE_MISUSE);
+  ZxValue copy = request(r, ZSQL_VALUE_DUP, second, 0, empty);
+  assert(request(r, ZSQL_STEP, stmt, 0, empty).number == SQLITE_ROW);
+  assert(request(r, ZSQL_VALUE_INT, first, 0, empty).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_VALUE_DUP, second, 0, empty).number == SQLITE_MISUSE);
+  first = request(r, ZSQL_COLUMN_VALUE, stmt, 0, empty);
+  assert(request(r, ZSQL_RESET, stmt, 0, empty).number == SQLITE_OK);
+  assert(request(r, ZSQL_VALUE_TEXT, first, 0, empty).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_STEP, stmt, 0, empty).number == SQLITE_ROW);
+  first = request(r, ZSQL_COLUMN_VALUE, stmt, 0, empty);
+  assert(request(r, ZSQL_CLOSE_V2, db, 0, empty).number == SQLITE_OK);
+  assert(request(r, ZSQL_VALUE_INT, first, 0, empty).number == 11);
+  assert(request(r, ZSQL_FINALIZE, stmt, 0, empty).number == SQLITE_OK);
+  assert(request(r, ZSQL_VALUE_INT, first, 0, empty).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_VALUE_INT, copy, 0, empty).number == 22);
+  assert(request(r, ZSQL_VALUE_FREE, copy, 0, empty).number == SQLITE_OK);
+  assert(request(r, ZSQL_VALUE_FREE, copy, 0, empty).number == SQLITE_MISUSE);
+}
+
 static void check_file(ZxRuntime *r, const char *path) {
   sqlite3 *fixture = NULL;
   assert(sqlite3_open(path, &fixture) == SQLITE_OK);
@@ -70,6 +103,7 @@ int main(int argc, char **argv) {
   free(bytes);
   zx_sqlite_register(&r, NULL);
   zx_start(&r);
+  check_values(&r);
   check_file(&r, argv[2]);
   zx_dispose(&r);
   return 0;

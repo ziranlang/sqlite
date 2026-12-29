@@ -100,6 +100,15 @@ the SQLite C calls. Free expanded SQL with `sqlite3_free`. Finalize every
 statement, including those still running when `sqlite3_close_v2` returns.
 Row IDs and 64-bit change counters cross ZX as eight bytes to preserve precision.
 
+`sqlite3_column_value` borrows a result from the current row until step, reset,
+or finalize. Use `sqlite3_value_dup` for an independent value and release it
+with `sqlite3_value_free`. The provider protects borrowed results with SQLite’s
+own duplication API. It uses SQLite for numeric conversions, UTF-8 and UTF-16
+text, BLOBs, byte counts, type, subtype and binding metadata. Copy returned
+buffers before changing representation. `sqlite3_value_encoding` requires
+[SQLite 3.40 or newer](https://www.sqlite.org/releaselog/3_40_0.html).
+Native pointers stay inside the provider.
+
 Use `sqlite3_blob_open` on the same connection to access a BLOB or TEXT column
 by row ID. `sqlite3_blob_bytes` reports its fixed size. `sqlite3_blob_read` and
 `sqlite3_blob_write` transfer a byte range at a zero-based offset. Reserve space

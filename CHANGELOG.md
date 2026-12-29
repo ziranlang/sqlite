@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inspect, convert and duplicate SQLite column values from C99 on ZX.
+
 - Read and write SQLite BLOBs incrementally from C99 on ZX.
 
 - Inspect SQLite transactions, exact row IDs, change counts and prepared statements from C99 on ZX.
