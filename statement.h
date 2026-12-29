@@ -974,4 +974,101 @@ static inline int sqlite3_exec(sqlite3 *db, const char *sql,
   }
   return rc;
 }
+
+/* Match SQLite's default maximum single allocation, including 64-bit calls. */
+#define ZSQL_MAX_ALLOC 0x7ffffeff
+static inline void *sqlite3_malloc64(sqlite3_uint64 n) {
+  return n && n <= ZSQL_MAX_ALLOC ? malloc((size_t)n) : NULL;
+}
+
+static inline void *sqlite3_malloc(int n) {
+  return n > 0 ? sqlite3_malloc64(n) : NULL;
+}
+
+static inline void *sqlite3_realloc64(void *ptr, sqlite3_uint64 n) {
+  if (!n) {
+    sqlite3_free(ptr);
+    return NULL;
+  }
+  return n <= ZSQL_MAX_ALLOC ? realloc(ptr, (size_t)n) : NULL;
+}
+
+static inline void *sqlite3_realloc(void *ptr, int n) {
+  return sqlite3_realloc64(ptr, n > 0 ? n : 0);
+}
+
+typedef struct {
+  char **items;
+  int used, capacity, rows, cols, rc;
+} ZsqlTable;
+
+static inline char *zsql_table_copy(const char *src) {
+  size_t n = strlen(src) + 1;
+  char *dest = sqlite3_malloc64(n);
+  if (dest) memcpy(dest, src, n);
+  return dest;
+}
+
+static inline int zsql_table_row(void *context, int n, char **row, char **names) {
+  ZsqlTable *t = context;
+  if (t->rows && n != t->cols) return t->rc = SQLITE_ERROR;
+  int extra = t->rows ? n : 2 * n;
+  int limit = ZSQL_MAX_ALLOC / sizeof(char *);
+  if (extra > limit - t->used) return t->rc = SQLITE_NOMEM;
+  int needed = t->used + extra;
+  if (needed > t->capacity) {
+    int capacity = needed <= limit / 2 ? 2 * needed : limit;
+    char **items = sqlite3_realloc64(t->items, capacity * sizeof(char *));
+    if (!items) return t->rc = SQLITE_NOMEM;
+    t->items = items;
+    t->capacity = capacity;
+  }
+  t->cols = n;
+  for (int header = !t->rows; header >= 0; header--) {
+    char **values = header ? names : row;
+    for (int j = 0; j < n; j++) {
+      char *copy = values[j] ? zsql_table_copy(values[j]) : NULL;
+      if (values[j] && !copy) return t->rc = SQLITE_NOMEM;
+      t->items[t->used++] = copy;
+    }
+  }
+  t->rows++;
+  return 0;
+}
+
+static inline void sqlite3_free_table(char **table) {
+  if (!table) return;
+  char **end = (char **)table[-1];
+  for (char **p = table; p != end; p++) sqlite3_free(*p);
+  sqlite3_free(table - 1);
+}
+
+static inline int sqlite3_get_table(sqlite3 *db, const char *sql, char ***result,
+                                    int *rows, int *cols, char **error) {
+  /* The hidden first entry records the end, since NULL is a valid field. */
+  ZsqlTable t = {0};
+  *result = NULL;
+  if (rows) *rows = 0;
+  if (cols) *cols = 0;
+  if (error) *error = NULL;
+  t.used = 1;
+  t.capacity = 16;
+  t.items = sqlite3_malloc(t.capacity * sizeof(char *));
+  if (!t.items) return SQLITE_NOMEM;
+  int rc = sqlite3_exec(db, sql, zsql_table_row, &t, error);
+  t.items[0] = (char *)(t.items + t.used);
+  if (rc) {
+    sqlite3_free_table(t.items + 1);
+    if (t.rc && error) {
+      sqlite3_free(*error);
+      *error = t.rc == SQLITE_ERROR ? zsql_table_copy(
+          "sqlite3_get_table() called with two or more incompatible queries") : NULL;
+    }
+    return t.rc ? t.rc : rc;
+  }
+  *result = t.items + 1;
+  if (rows) *rows = t.rows;
+  if (cols) *cols = t.cols;
+  return SQLITE_OK;
+}
 #endif

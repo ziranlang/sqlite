@@ -100,6 +100,12 @@ the SQLite C calls. Free expanded SQL with `sqlite3_free`. Finalize every
 statement, including those still running when `sqlite3_close_v2` returns.
 Row IDs and 64-bit change counters cross ZX as eight bytes to preserve precision.
 
+`sqlite3_get_table` returns the first row of column names followed by rows of
+text. SQL NULL stays a null pointer. The table survives closing the connection.
+Release the whole result with `sqlite3_free_table`, and release error strings
+with `sqlite3_free`. The C99 allocator also accepts `sqlite3_malloc` and
+`sqlite3_realloc` with their 64-bit size variants.
+
 `sqlite3_prepare16`, `sqlite3_prepare16_v2` and `sqlite3_prepare16_v3` return
 an SQL tail in the caller’s original buffer. Pass byte lengths to these calls,
 `sqlite3_bind_text16` and `sqlite3_bind_text64`. Negative lengths on the signed

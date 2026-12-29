@@ -309,7 +309,48 @@ static void utf16_statements(void) {
   assert(!sqlite3_close(db));
 }
 
+static void result_tables(void) {
+  assert(!sqlite3_malloc(-1) && !sqlite3_malloc64(0));
+  char *p = sqlite3_malloc(4);
+  assert(p);
+  strcpy(p, "abc");
+  p = sqlite3_realloc(p, 32);
+  assert(p && !strcmp(p, "abc"));
+  assert(!sqlite3_realloc64(p, 4294967300ULL) && !strcmp(p, "abc"));
+  p = sqlite3_realloc64(p, 4);
+  assert(p && !strcmp(p, "abc") && !sqlite3_realloc(p, -1));
+  sqlite3_free(sqlite3_malloc64(32));
+  sqlite3_free_table(NULL);
+  sqlite3 *db = NULL;
+  char **table = NULL, *error = NULL;
+  int rows = -1, cols = -1;
+  assert(!sqlite3_open(":memory:", &db));
+  assert(!sqlite3_get_table(db, "create table t(x); select x from t", &table,
+                            &rows, &cols, &error));
+  assert(!rows && !cols && !error);
+  sqlite3_free_table(table);
+  assert(sqlite3_get_table(db, "select 1; select 1,2", &table, &rows, &cols,
+                           &error) == SQLITE_ERROR);
+  assert(!table && !rows && !cols && error && strstr(error, "incompatible"));
+  sqlite3_free(error);
+  assert(sqlite3_get_table(db, "select 1; select missing", &table, NULL, NULL,
+                           &error) == SQLITE_ERROR);
+  assert(!table && error && strstr(error, "missing"));
+  sqlite3_free(error);
+  assert(!sqlite3_get_table(db,
+      "select 'first' as a,NULL as b; with recursive r(v) as (values(1) "
+      "union all select v+1 from r where v<40) select v,'' from r", &table,
+      &rows, &cols, &error));
+  assert(!sqlite3_close(db));
+  assert(rows == 41 && cols == 2 && !error);
+  assert(!strcmp(table[0], "a") && !strcmp(table[1], "b"));
+  assert(!strcmp(table[2], "first") && !table[3]);
+  assert(!strcmp(table[82], "40") && !strcmp(table[83], ""));
+  sqlite3_free_table(table);
+}
+
 int main(void) {
+  result_tables();
   utf16_statements();
   online_backup();
   bound_null();
