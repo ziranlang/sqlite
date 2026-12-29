@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Attach named C99 client data to SQLite connections and release it on replacement, removal or close.
+
 - Inspect SQLite query plans, measure scans and reset statement counters from C99 on ZX.
 
 - Read source database, table and column names in UTF-8 and UTF-16 from SQLite queries on ZX.

@@ -9,6 +9,48 @@ static int row(void *p, int n, char **values, char **names) {
   return 0;
 }
 
+static void count_release(void *value) {
+  ++*(int *)value;
+}
+
+static void release_statement(void *value) {
+  sqlite3_stmt **stmt = value;
+  assert(sqlite3_finalize(*stmt) == SQLITE_OK);
+  *stmt = NULL;
+}
+
+static void client_data(void) {
+  sqlite3 *a = NULL, *b = NULL;
+  sqlite3_stmt *stmt = NULL;
+  int first = 0, second = 0, other = 0;
+  char key[] = "client";
+  assert(!sqlite3_open(":memory:", &a));
+  assert(!sqlite3_open(":memory:", &b));
+  assert(!sqlite3_get_clientdata(a, key));
+  assert(!sqlite3_set_clientdata(a, key, &first, count_release));
+  assert(!sqlite3_set_clientdata(b, key, &other, count_release));
+  key[0] = 'C';
+  assert(!sqlite3_get_clientdata(a, key));
+  assert(sqlite3_get_clientdata(a, "client") == &first);
+  assert(!sqlite3_set_clientdata(a, key, &other, NULL));
+  assert(!sqlite3_set_clientdata(a, "client", &second, count_release));
+  assert(first == 1 && second == 0 && other == 0);
+  assert(sqlite3_get_clientdata(a, "client") == &second);
+  assert(sqlite3_get_clientdata(b, "client") == &other);
+  assert(!sqlite3_set_clientdata(a, key, NULL, count_release));
+  assert(!sqlite3_get_clientdata(a, key));
+  assert(!sqlite3_set_clientdata(a, "unknown", NULL, count_release));
+  assert(!sqlite3_prepare_v2(a, "SELECT 1", -1, &stmt, NULL));
+  assert(sqlite3_close(a) == SQLITE_BUSY && !second);
+  assert(sqlite3_get_clientdata(a, "client") == &second);
+  assert(!sqlite3_close_v2(a) && second == 1);
+  assert(!sqlite3_finalize(stmt) && second == 1);
+  assert(!sqlite3_set_clientdata(b, "client", NULL, NULL) && other == 1);
+  assert(!sqlite3_prepare_v2(b, "SELECT 2", -1, &stmt, NULL));
+  assert(!sqlite3_set_clientdata(b, "", &stmt, release_statement));
+  assert(!sqlite3_close_v2(b) && !stmt && first == 1 && other == 1);
+}
+
 static void engine_counters(void) {
   sqlite3_int64 current = -1, peak = -1;
   int used = -1, high = -1;
@@ -44,7 +86,8 @@ static void engine_info(void) {
   assert(!strcmp(sqlite3_db_name(db, 1), "temp") && !strcmp(main_name, "main"));
   const char *version = sqlite3_libversion();
   const char *source = sqlite3_sourceid();
-  assert(!sqlite3_prepare_v2(db, "select sqlite_version(),sqlite_source_id()", -1, &s, NULL));
+  assert(!sqlite3_prepare_v2(db, "select sqlite_version(),sqlite_source_id()", -1, &s,
+                             NULL));
   assert(sqlite3_step(s) == SQLITE_ROW);
   assert(!strcmp(version, (const char *)sqlite3_column_text(s, 0)));
   assert(!strcmp(source, (const char *)sqlite3_column_text(s, 1)));
@@ -57,7 +100,9 @@ static void engine_info(void) {
       component = component * 10 + *p++ - '0';
     }
     number = number * 1000 + component;
-    if (part != 2) assert(*p++ == '.');
+    if (part != 2) {
+      assert(*p++ == '.');
+    }
   }
   assert(sqlite3_libversion_number() == number);
   assert(!sqlite3_compileoption_get(-1));
@@ -66,9 +111,11 @@ static void engine_info(void) {
   assert(first && sqlite3_compileoption_used(first));
   assert(sqlite3_compileoption_used("SQLITE_THREADSAFE"));
   int found = 0;
-  for (int i = 0; ; i++) {
+  for (int i = 0;; i++) {
     const char *opt = sqlite3_compileoption_get(i);
-    if (!opt) break;
+    if (!opt) {
+      break;
+    }
     assert(sqlite3_compileoption_used(opt));
     if (!strncmp(opt, "THREADSAFE=", 11)) {
       found = 1;
@@ -76,14 +123,16 @@ static void engine_info(void) {
     }
   }
   assert(found && !strcmp(first, sqlite3_compileoption_get(0)));
-  unsigned short sql[] = {'s','e','l','e','c','t',' ',39,0x3bb,39,';',0};
+  unsigned short sql[] = {'s', 'e', 'l', 'e', 'c', 't', ' ', 39, 0x3bb, 39, ';', 0};
   assert(sqlite3_complete16(sql) == 1);
   sql[10] = 0;
   assert(sqlite3_complete16(sql) == 0);
   assert(sqlite3_exec(db, "select λ", NULL, NULL, NULL) == SQLITE_ERROR);
   const unsigned short *msg = sqlite3_errmsg16(db);
   assert(msg);
-  while (*msg && *msg != 0x3bb) msg++;
+  while (*msg && *msg != 0x3bb) {
+    msg++;
+  }
   assert(*msg == 0x3bb);
   assert(!sqlite3_close(db));
 #ifndef NATIVE_REFERENCE
@@ -161,8 +210,9 @@ static void incremental_blobs(void) {
   sqlite3_stmt *s = NULL;
   char data[5] = "abcd";
   assert(!sqlite3_open(":memory:", &db));
-  assert(!sqlite3_exec(db, "create table t(x); insert into t(rowid,x) values"
-                           "(9007199254740993,zeroblob(5)),(-2,'abc'),(3,NULL);begin",
+  assert(!sqlite3_exec(db,
+                       "create table t(x); insert into t(rowid,x) values"
+                       "(9007199254740993,zeroblob(5)),(-2,'abc'),(3,NULL);begin",
                        NULL, NULL, NULL));
   assert(sqlite3_blob_open(db, "main", "t", "x", 3, 0, &b) == SQLITE_ERROR && !b);
   assert(!sqlite3_blob_open(db, "main", "t", "x", 9007199254740993LL, 1, &b));
@@ -601,7 +651,8 @@ static void database_status(void) {
   assert(!sqlite3_db_readonly(db, "main") && sqlite3_db_readonly(db, "nope") == -1);
   assert(sqlite3_txn_state(db, NULL) == SQLITE_TXN_NONE);
   assert(sqlite3_txn_state(db, "nope") == -1);
-  assert(!sqlite3_exec(db, "create table t(x); begin; select * from t", NULL, NULL, NULL));
+  assert(
+      !sqlite3_exec(db, "create table t(x); begin; select * from t", NULL, NULL, NULL));
   assert(sqlite3_txn_state(db, "main") == SQLITE_TXN_READ);
   assert(!sqlite3_exec(db, "insert into t values(1)", NULL, NULL, NULL));
   assert(sqlite3_txn_state(db, NULL) == SQLITE_TXN_WRITE);
@@ -616,7 +667,8 @@ static void database_status(void) {
   int current = -1, high = -1;
   assert(!sqlite3_db_status(db, SQLITE_DBSTATUS_STMT_USED, &current, &high, 1));
   assert(current > 0 && high == 0);
-  assert(sqlite3_db_status(db, SQLITE_DBSTATUS_MAX + 1, &current, &high, 0) == SQLITE_ERROR);
+  assert(sqlite3_db_status(db, SQLITE_DBSTATUS_MAX + 1, &current, &high, 0) ==
+         SQLITE_ERROR);
   assert(!sqlite3_bind_value(dest, 1, sqlite3_column_value(source, 0)));
   assert(!sqlite3_finalize(source));
   assert(!sqlite3_bind_blob64(dest, 2, "a\0b", 3, SQLITE_TRANSIENT));
@@ -624,11 +676,14 @@ static void database_status(void) {
   assert(!sqlite3_bind_zeroblob64(dest, 3, 11));
   assert(sqlite3_step(dest) == SQLITE_ROW);
   assert(sqlite3_column_int64(dest, 0) == 9007199254740993LL);
-  assert(sqlite3_column_bytes(dest, 1) == 3 && !memcmp(sqlite3_column_blob(dest, 1), "a\0b", 3));
+  assert(sqlite3_column_bytes(dest, 1) == 3 &&
+         !memcmp(sqlite3_column_blob(dest, 1), "a\0b", 3));
   assert(sqlite3_column_bytes(dest, 2) == 11);
   assert(!sqlite3_finalize(dest));
-  assert(!sqlite3_prepare_v2(db, "with recursive r(v) as (values(1) union all "
-                             "select v+1 from r where v<100) select v from r", -1, &dest, NULL));
+  assert(!sqlite3_prepare_v2(db,
+                             "with recursive r(v) as (values(1) union all "
+                             "select v+1 from r where v<100) select v from r",
+                             -1, &dest, NULL));
   assert(sqlite3_step(dest) == SQLITE_ROW && !sqlite3_is_interrupted(db));
   sqlite3_interrupt(db);
   assert(sqlite3_is_interrupted(db) == 1 && sqlite3_step(dest) == SQLITE_INTERRUPT);
@@ -652,22 +707,23 @@ static void result_tables(void) {
   char **table = NULL, *error = NULL;
   int rows = -1, cols = -1;
   assert(!sqlite3_open(":memory:", &db));
-  assert(!sqlite3_get_table(db, "create table t(x); select x from t", &table,
-                            &rows, &cols, &error));
+  assert(!sqlite3_get_table(db, "create table t(x); select x from t", &table, &rows,
+                            &cols, &error));
   assert(!rows && !cols && !error);
   sqlite3_free_table(table);
-  assert(sqlite3_get_table(db, "select 1; select 1,2", &table, &rows, &cols,
-                           &error) == SQLITE_ERROR);
+  assert(sqlite3_get_table(db, "select 1; select 1,2", &table, &rows, &cols, &error) ==
+         SQLITE_ERROR);
   assert(!table && !rows && !cols && error && strstr(error, "incompatible"));
   sqlite3_free(error);
   assert(sqlite3_get_table(db, "select 1; select missing", &table, NULL, NULL,
                            &error) == SQLITE_ERROR);
   assert(!table && error && strstr(error, "missing"));
   sqlite3_free(error);
-  assert(!sqlite3_get_table(db,
+  assert(!sqlite3_get_table(
+      db,
       "select 'first' as a,NULL as b; with recursive r(v) as (values(1) "
-      "union all select v+1 from r where v<40) select v,'' from r", &table,
-      &rows, &cols, &error));
+      "union all select v+1 from r where v<40) select v,'' from r",
+      &table, &rows, &cols, &error));
   assert(!sqlite3_close(db));
   assert(rows == 41 && cols == 2 && !error);
   assert(!strcmp(table[0], "a") && !strcmp(table[1], "b"));
@@ -677,6 +733,7 @@ static void result_tables(void) {
 }
 
 int main(void) {
+  client_data();
   database_images();
   engine_info();
   database_status();
@@ -745,13 +802,17 @@ int main(void) {
   assert(sqlite3_step(s) == SQLITE_ROW && sqlite3_column_int(s, 0) == 7);
   sqlite3_finalize(s);
 #ifndef NATIVE_REFERENCE
-  assert(!sqlite3_prepare_v2(db, "select 'café' regexp '^caf.$', soundex('Robert'), "
-                              "NULL regexp 'x', 'ab' regexp NULL", -1, &s, NULL));
+  assert(!sqlite3_prepare_v2(db,
+                             "select 'café' regexp '^caf.$', soundex('Robert'), "
+                             "NULL regexp 'x', 'ab' regexp NULL",
+                             -1, &s, NULL));
   assert(sqlite3_step(s) == SQLITE_ROW && sqlite3_column_int(s, 0) == 1);
   assert(!strcmp((const char *)sqlite3_column_text(s, 1), "R163"));
-  assert(sqlite3_column_type(s, 2) == SQLITE_NULL && sqlite3_column_type(s, 3) == SQLITE_NULL);
+  assert(sqlite3_column_type(s, 2) == SQLITE_NULL &&
+         sqlite3_column_type(s, 3) == SQLITE_NULL);
   assert(!sqlite3_finalize(s));
-  assert(sqlite3_exec(db, "select 'abc' regexp '[x'", NULL, NULL, &msg) == SQLITE_ERROR);
+  assert(sqlite3_exec(db, "select 'abc' regexp '[x'", NULL, NULL, &msg) ==
+         SQLITE_ERROR);
   assert(msg && strstr(msg, "REGEXP"));
   sqlite3_free(msg);
   assert(sqlite3_exec(db, "attach 'escape.db' as other", NULL, NULL, NULL) ==

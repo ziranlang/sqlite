@@ -118,6 +118,14 @@ pointers. Use `sqlite3_open(":memory:", &db)` for writes. File connections
 require `sqlite3_open_v2` with `SQLITE_OPEN_READONLY`, a checked absolute path
 and a null VFS. SQL cannot attach databases or redirect temporary storage.
 
+`sqlite3_set_clientdata` attaches a named application pointer to a connection.
+Use `sqlite3_get_clientdata` with the same case-sensitive name. Pass NULL as the
+value to detach it. Replacement, removal and successful close call the previous
+destructor once. A busy close preserves the binding. This adapts the public-domain
+[SQLite 3.50.4 connection lifecycle](https://github.com/sqlite/sqlite/blob/version-3.50.4/src/main.c)
+to the existing C99 connection wrapper. Names, pointers and callbacks stay in
+the ZX image and are never sent to the host or exposed to SQL.
+
 Use `sqlite3_libversion`, `sqlite3_libversion_number`, `sqlite3_sourceid`,
 `sqlite3_threadsafe` and `sqlite3_compileoption_get` or `sqlite3_compileoption_used`
 to inspect the engine linked to the host. The version and option strings remain
