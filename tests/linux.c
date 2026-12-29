@@ -7,6 +7,9 @@ int main(void) {
   sqlite3 *db = NULL;
   assert(!strcmp(sqlite3_libversion(), "3.50.4"));
   assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
+  int defensive = 0;
+  assert(sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, -1, &defensive) == SQLITE_OK);
+  assert(defensive == 1);
   const char *queries[] = {
       "CREATE VIRTUAL TABLE docs USING fts5(body)",
       "INSERT INTO docs VALUES('one two'),('two three')",
@@ -24,10 +27,19 @@ int main(void) {
                     "AND (SELECT id FROM bounds WHERE x1<=2 AND x2>=2)=7 "
                     "AND (SELECT geopoly_area(_shape) FROM shapes)=2 "
                     "AND EXISTS(SELECT * FROM sqlite_stmt WHERE busy) "
-                    "AND EXISTS(SELECT * FROM dbstat WHERE name='docs_data')";
+                    "AND EXISTS(SELECT * FROM dbstat WHERE name='docs_data') "
+                    "AND (SELECT length(data) FROM sqlite_dbpage WHERE pgno=1)="
+                    "(SELECT page_size FROM pragma_page_size)";
   assert(sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK);
   assert(sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_int(stmt, 0));
   assert(!sqlite3_finalize(stmt));
+  /* Even a no-op page update must be denied. Exercise a fresh connection's
+   * default policy, without enabling defensive mode in the test itself. */
+  char *error = NULL;
+  assert(sqlite3_exec(db, "UPDATE sqlite_dbpage SET data=data WHERE pgno=1",
+                      NULL, NULL, &error) == SQLITE_ERROR);
+  assert(error && strstr(error, "read-only"));
+  sqlite3_free(error);
   assert(!sqlite3_close(db));
   puts("PASS SQLite 3.50.4 Linux full-text, spatial and inspection queries");
   return 0;

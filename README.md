@@ -87,8 +87,10 @@ db.close();
 ## Linux engine with optional extensions
 
 Run `python3 -B build-linux.py` in this module to build SQLite 3.50.4 with
-FTS3/4/5, R-Tree, Geopoly, dbstat, statement inspection, column metadata,
-math and session support. The recipe checks the archive digest and SQLite’s
+FTS3/4/5, R-Tree, Geopoly, dbstat, read-only `sqlite_dbpage` inspection,
+statement inspection, column metadata, math and session support. The build enables
+SQLite defensive mode by default to block direct page and shadow table writes.
+The recipe checks the archive digest and SQLite’s
 [published source hash](https://www.sqlite.org/releaselog/3_50_4.html), then
 runs SQL checks before writing the library and headers to `build/linux/`.
 The system SQLite installation is unchanged.
