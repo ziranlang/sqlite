@@ -4,6 +4,9 @@
   "name": "ziran/sqlite",
   "license": "BSD-3-Clause",
   "description": "SQLite databases on Linux, Windows, Android and the web.",
+  "dependencies": {
+    "ziran/text": "22cd27196261afe2d3bc5515da2979d1e23b197e"
+  },
   "entries": {
     "sqlite": {
       "source": "sqlite.ts",
@@ -16,6 +19,7 @@
       "database.c",
       "file.c",
       "database.h",
+      "sql_text.h",
       "statement_ops.h",
       "statement_provider.h",
       "ziran_sqlite_journal.h",

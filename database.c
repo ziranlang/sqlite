@@ -1,4 +1,5 @@
 #include "database.h"
+#include "sql_text.h"
 
 #include "zx/runtime.h"
 #include "zx/numeric_views.h"
@@ -56,6 +57,13 @@ static SqliteDatabase *ready_database(ZxRuntime *r, const ZxValue *args, size_t 
   }
   if (database->state == SQLITE_DATABASE_CLOSED) {
     fail(r, function, "database is closed");
+  }
+  /* A web connection can finish opening between ready() and the first query. */
+  if (!database->functions_ready) {
+    if (sql_text_register(database->connection) != SQLITE_OK) {
+      fail(r, function, sqlite3_errmsg(database->connection));
+    }
+    database->functions_ready = 1;
   }
   return database;
 }

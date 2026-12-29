@@ -457,6 +457,15 @@ int main(void) {
   assert(sqlite3_step(s) == SQLITE_ROW && sqlite3_column_int(s, 0) == 7);
   sqlite3_finalize(s);
 #ifndef NATIVE_REFERENCE
+  assert(!sqlite3_prepare_v2(db, "select 'café' regexp '^caf.$', soundex('Robert'), "
+                              "NULL regexp 'x', 'ab' regexp NULL", -1, &s, NULL));
+  assert(sqlite3_step(s) == SQLITE_ROW && sqlite3_column_int(s, 0) == 1);
+  assert(!strcmp((const char *)sqlite3_column_text(s, 1), "R163"));
+  assert(sqlite3_column_type(s, 2) == SQLITE_NULL && sqlite3_column_type(s, 3) == SQLITE_NULL);
+  assert(!sqlite3_finalize(s));
+  assert(sqlite3_exec(db, "select 'abc' regexp '[x'", NULL, NULL, &msg) == SQLITE_ERROR);
+  assert(msg && strstr(msg, "REGEXP"));
+  sqlite3_free(msg);
   assert(sqlite3_exec(db, "attach 'escape.db' as other", NULL, NULL, NULL) ==
          SQLITE_AUTH);
 #endif

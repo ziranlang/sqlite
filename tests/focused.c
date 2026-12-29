@@ -47,6 +47,12 @@ int main(int argc, char **argv) {
   ZxValue api;
   assert(zx_protected_call(r, open_fn, open_args, 3, &api));
   assert(zx_method(r, api, zx_utf8(r, "ready"), NULL, 0).number == 1);
+  ZxValue query = zx_utf8(r, "with words(s) as (values('amy'),('Amy'),('May')) "
+                             "select sum(s regexp '^[Aa]my$') + (soundex(NULL)='?000') "
+                             "+ (soundex('123.bbbb')='B000') + (soundex('Rupert')='R163') "
+                             "+ (char(65,0,66) regexp '^A.B$') as n from words");
+  ZxValue rows = zx_method(r, api, zx_utf8(r, "query"), &query, 1);
+  assert(zx_get(r, zx_get(r, rows, zx_number(0)), zx_utf8(r, "n")).number == 6);
   zx_method(r, api, zx_utf8(r, "close"), NULL, 0);
   snprintf(path, sizeof path, "%s/api.db", root);
   unlink(path);

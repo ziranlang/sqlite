@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Match text with UTF-8 REGEXP patterns and compare names with soundex() in SQL.
+
 - Inspect SQLite connection statistics, interrupt queries and bind values and 64-bit BLOB sizes on ZX.
 
 - Collect SQLite results as owned text tables and resize SQLite buffers from C99 on ZX.

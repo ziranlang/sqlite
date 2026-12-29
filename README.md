@@ -84,6 +84,15 @@ db.run("INSERT INTO item VALUES (?, ?)", [int64("9007199254740993"), new Uint8Ar
 db.close();
 ```
 
+## Text queries
+
+`SELECT name FROM item WHERE name REGEXP '^item-[0-9]+$'` uses the UTF-8
+regular expression engine in `ziran/text`. SQLite can reuse a compiled
+pattern while scanning rows. NULL operands produce NULL. Invalid patterns,
+invalid UTF-8 and search limits report SQL errors. `soundex(name)` returns a
+four-character phonetic key or `?000` for input with no ASCII letters. These
+functions are available through the database methods and the C99 provider.
+
 ## C99 clients on ZX
 
 Include `<sqlite3.h>` and see `tests/statement.c` for a runnable caller. The

@@ -224,6 +224,9 @@ static ZxValue connection_open(ZxRuntime *r, int flags, char *path, size_t n) {
     }
   }
   if (!rc) {
+    rc = sql_text_register(db->connection);
+  }
+  if (!rc) {
     rc = sqlite3_exec(db->connection, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL);
   }
   if (!rc) {
