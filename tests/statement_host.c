@@ -103,6 +103,17 @@ static void unfinished_backup(ZxRuntime *r) {
 }
 
 static void check_images(ZxRuntime *r, ZxValue file) {
+  /* A policy-only callback has no active deserialize operation. */
+  assert(statement_authorize(NULL, SQLITE_ATTACH, "x", NULL, NULL, NULL) ==
+         SQLITE_DENY);
+  StatementConnection conn = {0};
+  conn.reopening = 1;
+  assert(statement_authorize(&conn, SQLITE_ATTACH, "x", NULL, NULL, "trigger") ==
+         SQLITE_DENY);
+  assert(statement_authorize(&conn, SQLITE_ATTACH, "x", NULL, NULL, NULL) ==
+         SQLITE_OK);
+  assert(statement_authorize(&conn, SQLITE_ATTACH, "x", NULL, NULL, NULL) ==
+         SQLITE_DENY);
   ZxValue none = zx_void();
   ZxValue db = request(r, ZSQL_OPEN, none, SQLITE_OPEN_READWRITE,
                        zx_byte_string(r, ":memory:", 8));

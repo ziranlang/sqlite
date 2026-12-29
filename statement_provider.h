@@ -182,7 +182,8 @@ static int statement_authorize(void *ctx, int action, const char *a, const char 
   StatementConnection *c = ctx;
   /* sqlite3_deserialize prepares ATTACH x AS 'main' synchronously. Accept
    * that one internal operation only. No application SQL runs in this scope. */
-  if (action == SQLITE_ATTACH && c->reopening && a && !strcmp(a, "x") && !trigger) {
+  if (action == SQLITE_ATTACH && c && c->reopening && a && !strcmp(a, "x") &&
+      !trigger) {
     c->reopening = 0;
     return SQLITE_OK;
   }
