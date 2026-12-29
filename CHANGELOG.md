@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Build a verified SQLite 3.50.4 Linux library with full-text search, spatial indexes and inspection tables.
+
 - Match text with UTF-8 REGEXP patterns and compare names with soundex() in SQL.
 
 - Inspect SQLite connection statistics, interrupt queries and bind values and 64-bit BLOB sizes on ZX.
