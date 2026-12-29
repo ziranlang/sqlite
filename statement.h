@@ -179,7 +179,7 @@ static inline zx_value zsql_send(int op, zx_value h, int i, const void *p, int n
   if (n >= 0) {
     len = (size_t)n;
   } else if (op == ZSQL_PREPARE16 || op == ZSQL_PREPARE16_LEGACY || op == ZSQL_TEXT16 ||
-             op == ZSQL_COMPLETE16) {
+             op == ZSQL_COMPLETE16 || op == ZSQL_OPEN16) {
     const unsigned char *bytes = p;
     while (bytes[len] || bytes[len + 1]) {
       len += 2;
@@ -266,8 +266,8 @@ static inline int sqlite3_system_errno(sqlite3 *db) {
   return zsql_status(ZSQL_SYSTEM_ERRNO, db->handle, 0);
 }
 
-static inline int sqlite3_open_v2(const char *path, sqlite3 **out, int flags,
-                                  const char *vfs) {
+static inline int zsql_open(int op, const void *path, sqlite3 **out, int flags,
+                            const char *vfs) {
   if (!out) {
     return SQLITE_MISUSE;
   }
@@ -280,11 +280,20 @@ static inline int sqlite3_open_v2(const char *path, sqlite3 **out, int flags,
     return SQLITE_NOMEM;
   }
   *out = db;
-  db->handle = zsql_send(ZSQL_OPEN, zxv_null(), flags, path, -1);
+  db->handle = zsql_send(op, zxv_null(), flags, path, -1);
   if (zxv_is_number(db->handle)) {
     db->error = (int)zxv_as_number(db->handle);
   }
   return db->error;
+}
+
+static inline int sqlite3_open_v2(const char *path, sqlite3 **out, int flags,
+                                  const char *vfs) {
+  return zsql_open(ZSQL_OPEN, path, out, flags, vfs);
+}
+
+static inline int sqlite3_open16(const void *path, sqlite3 **out) {
+  return zsql_open(ZSQL_OPEN16, path, out, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL);
 }
 
 static inline int sqlite3_open(const char *path, sqlite3 **out) {

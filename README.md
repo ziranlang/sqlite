@@ -118,6 +118,12 @@ pointers. Use `sqlite3_open(":memory:", &db)` for writes. File connections
 require `sqlite3_open_v2` with `SQLITE_OPEN_READONLY`, a checked absolute path
 and a null VFS. SQL cannot attach databases or redirect temporary storage.
 
+`sqlite3_open16` accepts a nul-terminated UTF-16 `:memory:` name, including
+an optional byte-order mark. The provider validates the full name before calling
+[SQLite 3.50.4 sqlite3_open16](https://github.com/sqlite/sqlite/blob/version-3.50.4/src/main.c)
+so the new database defaults to native-endian UTF-16. Like `sqlite3_open`,
+it requests writable access, so file paths return `SQLITE_CANTOPEN`.
+
 `sqlite3_set_clientdata` attaches a named application pointer to a connection.
 Use `sqlite3_get_clientdata` with the same case-sensitive name. Pass NULL as the
 value to detach it. Replacement, removal and successful close call the previous

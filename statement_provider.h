@@ -197,7 +197,28 @@ static int statement_authorize(void *ctx, int action, const char *a, const char 
   return SQLITE_OK;
 }
 
-static ZxValue connection_open(ZxRuntime *r, int flags, char *path, size_t n) {
+/* Only the exact memory name may reach a read/write open. SQLite accepts a
+ * filename BOM in either byte order, independent of the database encoding. */
+static int memory_name16(const char *path, size_t n) {
+  unsigned short name[9];
+  if (n != 16 && n != 18) {
+    return 0;
+  }
+  memcpy(name, path, n);
+  int bom = n == 18;
+  if (bom && name[0] != 0xfeff && name[0] != 0xfffe) {
+    return 0;
+  }
+  for (int j = 0; j < 8; ++j) {
+    int unit = ":memory:"[j];
+    if (name[j + bom] != (bom && name[0] == 0xfffe ? unit << 8 : unit)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static ZxValue connection_open(ZxRuntime *r, int flags, char *path, size_t n, int utf16) {
   StatementConnection *c = calloc(1, sizeof *c);
   if (!c) {
     return zx_number(SQLITE_NOMEM);
@@ -205,7 +226,12 @@ static ZxValue connection_open(ZxRuntime *r, int flags, char *path, size_t n) {
   c->references = 1;
   SqliteDatabase *db = &c->db;
   int rc = SQLITE_CANTOPEN;
-  if (n == 8 && !memcmp(path, ":memory:", 8) &&
+  if (utf16) {
+    if (flags == (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) && memory_name16(path, n)) {
+      c->memory = 1;
+      rc = sqlite3_open16(path, &db->connection);
+    }
+  } else if (n == 8 && !memcmp(path, ":memory:", 8) &&
       (flags == (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) ||
        flags == SQLITE_OPEN_READWRITE || flags == SQLITE_OPEN_READONLY)) {
     c->memory = 1;
@@ -779,7 +805,8 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
                       prepare16 || op <= ZSQL_PREPARE ||
                       (op >= ZSQL_PREPARE_LEGACY && op <= ZSQL_DB_NAME) ||
                       (op >= ZSQL_GET_AUTOCOMMIT && op <= ZSQL_CLOSE_V2);
-  if (op != ZSQL_OPEN && !global_text && (connection_op ? !conn : !s)) {
+  int opening = op == ZSQL_OPEN || op == ZSQL_OPEN16;
+  if (!opening && !global_text && (connection_op ? !conn : !s)) {
     return zx_number(SQLITE_MISUSE);
   }
   if ((prepare16 || prepare) &&
@@ -787,7 +814,7 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
              SQLITE_PREPARE_NO_VTAB))) {
     return zx_number(SQLITE_MISUSE);
   }
-  if (checkpoint || global_text || prepare16 || bind16 || op == ZSQL_OPEN || prepare ||
+  if (checkpoint || global_text || prepare16 || bind16 || opening || prepare ||
       op == ZSQL_TXN_STATE || op == ZSQL_DB_READONLY || op == ZSQL_INDEX ||
       op == ZSQL_TEXT || op == ZSQL_BLOB || op == ZSQL_INT64) {
     const char *data = value.type == ZX_STRING ? zx_byte_view(r, value) : NULL;
@@ -827,8 +854,8 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     memcpy(text, data, n);
     text[n] = text[n + 1] = 0;
     ZxValue result;
-    if (op == ZSQL_OPEN) {
-      result = connection_open(r, i, text, n);
+    if (opening) {
+      result = connection_open(r, i, text, n, op == ZSQL_OPEN16);
     } else if (op == ZSQL_COMPLETE16) {
       result = zx_number(sqlite3_complete16(text));
     } else if (op == ZSQL_COMPILEOPTION_USED) {
