@@ -1,6 +1,5 @@
 """Build Ziran's Linux SQLite dependency under this module's build directory."""
 from hashlib import sha256, sha3_256
-from io import BytesIO
 import os
 from pathlib import Path
 import shlex
@@ -12,11 +11,14 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parent
 PREFIX = ROOT / 'build/linux'
-ARCHIVE = 'sqlite-amalgamation-3500400'
+ARCHIVE = 'sqlite-src-3500400'
 URL = 'https://www.sqlite.org/2025/' + ARCHIVE + '.zip'
-DIGEST = '1d3049dd0f830a025a53105fc79fd2ab9431aea99e137809d064d8ee8356b032'
+DIGEST = 'b7b4dc060f36053902fb65b344bbbed592e64b2291a26ac06fe77eec097850e9'
 # https://www.sqlite.org/releaselog/3_50_4.html
 SOURCE = '9145255e83da6529e70121ee4d7a4c88fe83ca4511da0c9ed13d10842df36782'
+# Same upstream source, regenerated with the ordered UPDATE/DELETE grammar.
+LIMIT_SOURCE = '1317a2bd0bd0aabb145fd2482f535fa8f4765020fe9b3023b0c1ac635e9fd339'
+PARSER = '-DSQLITE_ENABLE_UPDATE_DELETE_LIMIT'
 OPTIONS = ('ENABLE_MATH_FUNCTIONS', 'ENABLE_FTS3', 'ENABLE_FTS3_PARENTHESIS',
            'ENABLE_FTS4', 'ENABLE_FTS5', 'ENABLE_RTREE', 'ENABLE_GEOPOLY',
            'ENABLE_DBSTAT_VTAB', 'ENABLE_STMTVTAB', 'ENABLE_OFFSET_SQL_FUNC',
@@ -24,35 +26,54 @@ OPTIONS = ('ENABLE_MATH_FUNCTIONS', 'ENABLE_FTS3', 'ENABLE_FTS3_PARENTHESIS',
            'ENABLE_STMT_SCANSTATUS', 'ENABLE_DBPAGE_VTAB', 'DEFAULT_DEFENSIVE')
 
 
+def verify_source(source, expected):
+    digest = sha3_256()
+    with source.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    if digest.hexdigest() != expected:
+        raise SystemExit('Unexpected SQLite source digest ' + digest.hexdigest())
+
+
 def build():
     if sys.platform != 'linux':
         raise SystemExit('This recipe builds a native Linux dependency')
-    with urlopen(URL, timeout=45) as response:
-        raw = response.read(4 * 1024 * 1024)
-    if sha256(raw).hexdigest() != DIGEST:
-        raise SystemExit('Unexpected SQLite archive digest')
-    with ZipFile(BytesIO(raw)) as archive:
-        source = archive.read(ARCHIVE + '/sqlite3.c')
-        if sha3_256(source).hexdigest() != SOURCE:
-            raise SystemExit('Unexpected SQLite source digest')
-        headers = {name: archive.read(ARCHIVE + '/' + name)
-                   for name in ['sqlite3.h', 'sqlite3ext.h']}
     cc = shlex.split(os.environ.get('CC', 'cc'))
-    flags = ['-DSQLITE_' + option for option in OPTIONS]
+    flags = [PARSER] + ['-DSQLITE_' + option for option in OPTIONS]
     with TemporaryDirectory(prefix='sqlite-linux-') as tmp:
         work = Path(tmp)
+        package = work / (ARCHIVE + '.zip')
+        digest = sha256()
+        with urlopen(URL, timeout=45) as response, package.open('wb') as out:
+            for chunk in iter(lambda: response.read(1024 * 1024), b''):
+                if out.tell() + len(chunk) > 16 * 1024 * 1024:
+                    raise SystemExit('SQLite archive too large')
+                digest.update(chunk)
+                out.write(chunk)
+        if digest.hexdigest() != DIGEST:
+            raise SystemExit('Unexpected SQLite archive digest')
+        with ZipFile(package) as archive:
+            archive.extractall(work)
+        top = work / ARCHIVE
+        make = ['make', '-s', '-j1', '-f', top / 'Makefile.linux-generic',
+                'TOP=' + str(top), 'sqlite3.c']
+        source = work / 'sqlite3.c'
+        subprocess.run(make, cwd=work, check=True)
+        verify_source(source, SOURCE)
+        # Force Lemon and its dependents to regenerate without touching parse.y.
+        subprocess.run([*make, '-W', top / 'src/parse.y', 'OPTS=' + PARSER],
+                       cwd=work, check=True)
+        verify_source(source, LIMIT_SOURCE)
         lib = work / 'libsqlite3.so.0'
         subprocess.run([*cc, '-x', 'c', '-std=c99', '-D_GNU_SOURCE', '-O2', '-fPIC',
                         '-shared', '-Wl,-soname,libsqlite3.so.0', '-Wl,-z,defs', *flags,
-                        '-', '-o', lib, '-lm', '-ldl', '-pthread'], input=source, check=True)
-        for name, data in headers.items():
-            (work / name).write_bytes(data)
+                        source, '-o', lib, '-lm', '-ldl', '-pthread'], check=True)
         test = work / 'probe'
         subprocess.run([*cc, '-std=c99', '-I', work, ROOT / 'tests/linux.c', lib,
                         '-Wl,-rpath,' + tmp, '-o', test], check=True)
         subprocess.run([test], check=True)
-        for name, data in headers.items():
-            publish('include/' + name, data)
+        for name in ('sqlite3.h', 'sqlite3ext.h'):
+            publish('include/' + name, (work / name).read_bytes())
         publish('lib/libsqlite3.so.0', lib.read_bytes())
         link = PREFIX / 'lib/libsqlite3.so'
         if not link.is_symlink():

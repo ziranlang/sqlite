@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Select rows for UPDATE and DELETE with ORDER BY, LIMIT and OFFSET in the extended Linux build.
+
 - Save and restore in-memory SQLite database images from portable C99 on ZX. Deny ATTACH safely when the authorizer has no connection context.
 
 - Format allocated strings and bounded buffers with the SQLite printf family in C99 and ZX.

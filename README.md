@@ -281,3 +281,18 @@ use drive-absolute paths such as `C:/data`. The SDK’s Windows host walks the
 path with directory handles and rejects links. Keep the directory stable while
 opening files and leave immutable import snapshots unchanged while in use.
 `tests/windows.sh` exercises these contracts on a private Wine prefix.
+
+## Ordered updates and deletes on Linux
+
+The extended Linux profile supports `ORDER BY`, `LIMIT` and `OFFSET` on
+`UPDATE` and `DELETE`. For example, `DELETE FROM logs ORDER BY created, id
+LIMIT 100` selects the oldest 100 rows, using `id` to break ties. Ordering
+selects the affected rows and does not specify the sequence of writes.
+
+`build-linux.py` uses GNU Make and the tools bundled in SQLite’s public-domain
+3.50.4 source archive. It verifies the archive before extraction and checks the
+standard amalgamation against SQLite’s published SHA3-256. It then runs Lemon
+again with [`SQLITE_ENABLE_UPDATE_DELETE_LIMIT`](https://www.sqlite.org/compile.html#enable_update_delete_limit),
+checks the resulting amalgamation against a separate pinned SHA3-256 and
+compiles with the same option. `tests/linux.c` checks the affected rows,
+defensive mode and rejection of SQL extension loading before publication.
