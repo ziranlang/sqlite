@@ -473,8 +473,11 @@ static ZxValue sqlite_open_at(ZxRuntime *r, ZxValue self, const ZxValue *args,
   return database_object(r, database);
 }
 
+#include "statement_provider.h"
+
 void zx_sqlite_register(ZxRuntime *r, void *platform) {
   (void)platform;
+  zx_register_native(r, "sqlite.statement", statement_call);
   zx_register_native(r, "sqlite.open", sqlite_open);
   zx_register_native(r, "sqlite.int64", sqlite_make_int64);
   zx_register_native(r, "sqlite.openAt", sqlite_open_at);

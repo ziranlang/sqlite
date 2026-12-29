@@ -16,6 +16,8 @@
       "database.c",
       "file.c",
       "database.h",
+      "statement_ops.h",
+      "statement_provider.h",
       "ziran_sqlite_journal.h",
       "posix.c",
       "windows.c",

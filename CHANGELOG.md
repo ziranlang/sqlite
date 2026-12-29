@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use C99 SQLite connections and prepared statements from ZX with exact 64-bit integers.
+
 - Support SQLite string comparisons, LIKE, GLOB, SQL completion and keyword lookup in portable C99.
 
 - Open named databases, independent files and immutable imports on Windows.
