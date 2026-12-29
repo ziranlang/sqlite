@@ -100,6 +100,14 @@ the SQLite C calls. Free expanded SQL with `sqlite3_free`. Finalize every
 statement, including those still running when `sqlite3_close_v2` returns.
 Row IDs and 64-bit change counters cross ZX as eight bytes to preserve precision.
 
+Use `sqlite3_txn_state` and `sqlite3_db_readonly` for schema state and
+`sqlite3_db_status` for connection counters. `sqlite3_db_cacheflush` and
+`sqlite3_db_release_memory` act on that connection. `sqlite3_interrupt` can
+cancel a running query between steps. Checking its flag with
+`sqlite3_is_interrupted` requires SQLite 3.41 or newer. `sqlite3_bind_value`
+copies a value before its source statement advances. The 64-bit BLOB length
+interfaces reject oversized values without truncation.
+
 `sqlite3_get_table` returns the first row of column names followed by rows of
 text. SQL NULL stays a null pointer. The table survives closing the connection.
 Release the whole result with `sqlite3_free_table`, and release error strings

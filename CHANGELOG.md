@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inspect SQLite connection statistics, interrupt queries and bind values and 64-bit BLOB sizes on ZX.
+
 - Collect SQLite results as owned text tables and resize SQLite buffers from C99 on ZX.
 
 - Prepare UTF-16 SQL, bind native or explicit byte orders and read UTF-16 columns from C99 on ZX.

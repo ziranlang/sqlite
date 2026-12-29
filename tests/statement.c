@@ -309,6 +309,49 @@ static void utf16_statements(void) {
   assert(!sqlite3_close(db));
 }
 
+static void database_status(void) {
+  sqlite3 *db = NULL;
+  sqlite3_stmt *source = NULL, *dest = NULL;
+  const char *tail = NULL;
+  assert(!sqlite3_open(":memory:", &db));
+  assert(!sqlite3_db_readonly(db, "main") && sqlite3_db_readonly(db, "nope") == -1);
+  assert(sqlite3_txn_state(db, NULL) == SQLITE_TXN_NONE);
+  assert(sqlite3_txn_state(db, "nope") == -1);
+  assert(!sqlite3_exec(db, "create table t(x); begin; select * from t", NULL, NULL, NULL));
+  assert(sqlite3_txn_state(db, "main") == SQLITE_TXN_READ);
+  assert(!sqlite3_exec(db, "insert into t values(1)", NULL, NULL, NULL));
+  assert(sqlite3_txn_state(db, NULL) == SQLITE_TXN_WRITE);
+  sqlite3_set_last_insert_rowid(db, -9007199254740993LL);
+  assert(sqlite3_last_insert_rowid(db) == -9007199254740993LL);
+  assert(!sqlite3_db_cacheflush(db));
+  assert(!sqlite3_exec(db, "commit", NULL, NULL, NULL));
+  assert(!sqlite3_db_release_memory(db));
+  assert(!sqlite3_prepare(db, "select 9007199254740993;tail", -1, &source, &tail));
+  assert(!strcmp(tail, "tail") && sqlite3_step(source) == SQLITE_ROW);
+  assert(!sqlite3_prepare_v2(db, "select ?, ?, ?", -1, &dest, NULL));
+  int current = -1, high = -1;
+  assert(!sqlite3_db_status(db, SQLITE_DBSTATUS_STMT_USED, &current, &high, 1));
+  assert(current > 0 && high == 0);
+  assert(sqlite3_db_status(db, SQLITE_DBSTATUS_MAX + 1, &current, &high, 0) == SQLITE_ERROR);
+  assert(!sqlite3_bind_value(dest, 1, sqlite3_column_value(source, 0)));
+  assert(!sqlite3_finalize(source));
+  assert(!sqlite3_bind_blob64(dest, 2, "a\0b", 3, SQLITE_TRANSIENT));
+  assert(sqlite3_bind_zeroblob64(dest, 3, 4294967297ULL) == SQLITE_TOOBIG);
+  assert(!sqlite3_bind_zeroblob64(dest, 3, 11));
+  assert(sqlite3_step(dest) == SQLITE_ROW);
+  assert(sqlite3_column_int64(dest, 0) == 9007199254740993LL);
+  assert(sqlite3_column_bytes(dest, 1) == 3 && !memcmp(sqlite3_column_blob(dest, 1), "a\0b", 3));
+  assert(sqlite3_column_bytes(dest, 2) == 11);
+  assert(!sqlite3_finalize(dest));
+  assert(!sqlite3_prepare_v2(db, "with recursive r(v) as (values(1) union all "
+                             "select v+1 from r where v<100) select v from r", -1, &dest, NULL));
+  assert(sqlite3_step(dest) == SQLITE_ROW && !sqlite3_is_interrupted(db));
+  sqlite3_interrupt(db);
+  assert(sqlite3_is_interrupted(db) == 1 && sqlite3_step(dest) == SQLITE_INTERRUPT);
+  assert(sqlite3_finalize(dest) == SQLITE_INTERRUPT);
+  assert(!sqlite3_close(db));
+}
+
 static void result_tables(void) {
   assert(!sqlite3_malloc(-1) && !sqlite3_malloc64(0));
   char *p = sqlite3_malloc(4);
@@ -350,6 +393,7 @@ static void result_tables(void) {
 }
 
 int main(void) {
+  database_status();
   result_tables();
   utf16_statements();
   online_backup();

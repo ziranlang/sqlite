@@ -5,6 +5,24 @@
 #include <stdint.h>
 #include "statement_ops.h"
 #define SQLITE_ABORT 4
+#define SQLITE_INTERRUPT 9
+#define SQLITE_TXN_NONE 0
+#define SQLITE_TXN_READ 1
+#define SQLITE_TXN_WRITE 2
+#define SQLITE_DBSTATUS_LOOKASIDE_USED 0
+#define SQLITE_DBSTATUS_CACHE_USED 1
+#define SQLITE_DBSTATUS_SCHEMA_USED 2
+#define SQLITE_DBSTATUS_STMT_USED 3
+#define SQLITE_DBSTATUS_LOOKASIDE_HIT 4
+#define SQLITE_DBSTATUS_LOOKASIDE_MISS_SIZE 5
+#define SQLITE_DBSTATUS_LOOKASIDE_MISS_FULL 6
+#define SQLITE_DBSTATUS_CACHE_HIT 7
+#define SQLITE_DBSTATUS_CACHE_MISS 8
+#define SQLITE_DBSTATUS_CACHE_WRITE 9
+#define SQLITE_DBSTATUS_DEFERRED_FKS 10
+#define SQLITE_DBSTATUS_CACHE_USED_SHARED 11
+#define SQLITE_DBSTATUS_CACHE_SPILL 12
+#define SQLITE_DBSTATUS_MAX 12
 #define SQLITE_BUSY 5
 #define SQLITE_LOCKED 6
 #define SQLITE_NOMEM 7
@@ -312,6 +330,14 @@ static inline int sqlite3_prepare16(sqlite3 *db, const void *sql, int n,
   return zsql_prepare(ZSQL_PREPARE16_LEGACY, db, sql, n, 0, out, tail);
 }
 
+static inline int sqlite3_prepare(sqlite3 *db, const char *sql, int n,
+                                  sqlite3_stmt **out, const char **tail) {
+  const void *end = NULL;
+  int rc = zsql_prepare(ZSQL_PREPARE_LEGACY, db, sql, n, 0, out, &end);
+  if (tail && end) *tail = end;
+  return rc;
+}
+
 static inline int sqlite3_prepare_v2(sqlite3 *db, const char *sql, int n,
                                      sqlite3_stmt **out, const char **tail) {
   return sqlite3_prepare_v3(db, sql, n, 0, out, tail);
@@ -425,6 +451,54 @@ static inline zx_value zsql_encode_int64(sqlite3_int64 x) {
     bits >>= 8;
   }
   return zxv_bytes_from(bytes, 8);
+}
+
+static inline void sqlite3_set_last_insert_rowid(sqlite3 *db, sqlite3_int64 x) {
+  zsql_call(ZSQL_SET_LAST_INSERT_ROWID, db->handle, 0, zsql_encode_int64(x));
+}
+
+static inline int sqlite3_txn_state(sqlite3 *db, const char *schema) {
+  return (int)zxv_as_number(zsql_send(ZSQL_TXN_STATE, db->handle, schema != NULL,
+                                     schema ? schema : "", -1));
+}
+
+static inline int sqlite3_db_readonly(sqlite3 *db, const char *schema) {
+  return (int)zxv_as_number(zsql_send(ZSQL_DB_READONLY, db->handle, schema != NULL,
+                                     schema ? schema : "", -1));
+}
+
+static inline int sqlite3_db_cacheflush(sqlite3 *db) {
+  return zsql_status(ZSQL_DB_CACHEFLUSH, db->handle, 0);
+}
+
+static inline int sqlite3_db_release_memory(sqlite3 *db) {
+  return zsql_status(ZSQL_DB_RELEASE_MEMORY, db->handle, 0);
+}
+
+static inline void sqlite3_interrupt(sqlite3 *db) {
+  zsql_status(ZSQL_INTERRUPT, db->handle, 0);
+}
+
+static inline int sqlite3_is_interrupted(sqlite3 *db) {
+  return zsql_status(ZSQL_IS_INTERRUPTED, db->handle, 0);
+}
+
+static inline int sqlite3_db_status(sqlite3 *db, int op, int *current, int *high,
+                                    int reset) {
+  zx_value reply = zsql_call(ZSQL_DB_STATUS, db->handle, op, zxv_number(reset));
+  if (zxv_is_number(reply)) return (int)zxv_as_number(reply);
+  *current = (int)zxv_as_number(zsql_item(reply, 0));
+  *high = (int)zxv_as_number(zsql_item(reply, 1));
+  return SQLITE_OK;
+}
+
+static inline int sqlite3_bind_value(sqlite3_stmt *s, int i, const sqlite3_value *v) {
+  return (int)zxv_as_number(zsql_call(ZSQL_BIND_VALUE, s->handle, i, v->handle));
+}
+
+static inline int sqlite3_bind_zeroblob64(sqlite3_stmt *s, int i, sqlite3_uint64 n) {
+  return (int)zxv_as_number(zsql_call(ZSQL_BIND_ZEROBLOB64, s->handle, i,
+                                     zsql_encode_int64((sqlite3_int64)n)));
 }
 
 static inline int sqlite3_bind_int64(sqlite3_stmt *s, int i, sqlite3_int64 x) {
@@ -568,6 +642,15 @@ static inline int sqlite3_bind_text64(sqlite3_stmt *s, int i, const char *p,
 static inline int sqlite3_bind_blob(sqlite3_stmt *s, int i, const void *p, int n,
                                     sqlite3_destructor_type destroy) {
   return n < 0 ? SQLITE_MISUSE : zsql_bind(ZSQL_BLOB, s, i, p, n, destroy);
+}
+
+static inline int sqlite3_bind_blob64(sqlite3_stmt *s, int i, const void *p,
+                                      sqlite3_uint64 n, sqlite3_destructor_type destroy) {
+  if (n > 2147483647) {
+    if (p && destroy && destroy != SQLITE_TRANSIENT) destroy((void *)p);
+    return SQLITE_TOOBIG;
+  }
+  return zsql_bind(ZSQL_BLOB, s, i, p, (int)n, destroy);
 }
 
 static inline int sqlite3_column_count(sqlite3_stmt *s) {

@@ -19,6 +19,11 @@ static void check_values(ZxRuntime *r) {
   assert(request(r, ZSQL_COLUMN_VALUE, stmt, 2, empty).number == SQLITE_RANGE);
   ZxValue first = request(r, ZSQL_COLUMN_VALUE, stmt, 0, empty);
   ZxValue second = request(r, ZSQL_COLUMN_VALUE, stmt, 1, empty);
+  assert(request(r, ZSQL_BIND_VALUE, stmt, 1, db).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_SET_LAST_INSERT_ROWID, db, 0, zx_byte_string(r, "x", 1)).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_BIND_ZEROBLOB64, stmt, 1, empty).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_DB_STATUS, db, 1, empty).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_INTERRUPT, stmt, 0, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_VALUE_FREE, first, 0, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_VALUE_INT, first, 0, empty).number == 11);
   assert(request(r, ZSQL_VALUE_DUP, stmt, 0, empty).number == SQLITE_MISUSE);
@@ -26,6 +31,7 @@ static void check_values(ZxRuntime *r) {
   assert(request(r, ZSQL_STEP, stmt, 0, empty).number == SQLITE_ROW);
   assert(request(r, ZSQL_VALUE_INT, first, 0, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_VALUE_DUP, second, 0, empty).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_BIND_VALUE, stmt, 1, second).number == SQLITE_MISUSE);
   first = request(r, ZSQL_COLUMN_VALUE, stmt, 0, empty);
   assert(request(r, ZSQL_RESET, stmt, 0, empty).number == SQLITE_OK);
   assert(request(r, ZSQL_VALUE_TEXT, first, 0, empty).number == SQLITE_MISUSE);
