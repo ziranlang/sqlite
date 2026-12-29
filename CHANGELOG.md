@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Write SQL functions, aggregates, window functions, collations and connection hooks in C99 on ZX.
+- Open files for writing and shared in-memory databases with `sqlite3_open_v2` from C99 on ZX.
+- Run every statement in `sqlite3_exec` text after an empty one, and return its real error code.
 - Configure per-connection SQLite switches such as foreign key enforcement from C99 on ZX.
 - Open UTF-16 in-memory databases with `sqlite3_open16` from C99 on ZX.
 

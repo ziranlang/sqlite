@@ -1,4 +1,10 @@
+#include "engine_ops.h"
 #include "statement_ops.h"
+
+struct EngineCall;
+struct EngineFrame;
+struct Statement;
+struct StatementValue;
 
 /* Separate capabilities prevent dispatching C operations on asynchronous
  * database objects or passing a connection in place of a statement. */
@@ -11,16 +17,48 @@ typedef struct {
   int memory;
   int readonly;
   int reopening;
+  /* Functions of the ZX program that SQLite calls, and what they can use. */
+  ZxRuntime *runtime;
+  struct EngineCall *calls;
+  struct EngineCall *hooks[ZSQL_HOOK_COUNT];
+  struct StatementValue *lent;
+  sqlite3_stmt *traced;
+  struct Statement *shown;
+  int preupdate;
+  int sessions;
 } StatementConnection;
 
-static void connection_release(void *data) {
-  StatementConnection *c = data;
+static struct EngineFrame *engine_finalize(void);
+static void engine_resume(struct EngineFrame *);
+static void connection_calls_free(StatementConnection *);
+static int hook_authorize(struct EngineCall *, int action, const char *const texts[4]);
+static _Noreturn void engine_throw(const char *text);
+
+static void connection_release(StatementConnection *c) {
   if (!--c->references) {
-    database_finalize(&c->db);
+    database_release(&c->db);
+    connection_calls_free(c);
+    free(c->db.name);
+    free(c);
   }
 }
 
-static const ZxClass c_connection = {"SQLiteConnection", connection_release, NULL};
+static void connection_collect(void *data) {
+  struct EngineFrame *f = engine_finalize();
+  connection_release(data);
+  engine_resume(f);
+}
+
+static const ZxClass c_connection = {"SQLiteConnection", connection_collect, NULL};
+
+static StatementConnection *connection_new(ZxRuntime *r) {
+  StatementConnection *c = calloc(1, sizeof *c);
+  if (c) {
+    c->references = 1;
+    c->runtime = r;
+  }
+  return c;
+}
 
 typedef struct {
   sqlite3_backup *backup;
@@ -39,10 +77,12 @@ static int backup_finish(StatementBackup *b) {
 
 static void backup_release(void *data) {
   StatementBackup *b = data;
+  struct EngineFrame *f = engine_finalize();
   if (b->backup) {
     backup_finish(b);
   }
   free(b);
+  engine_resume(f);
 }
 
 static const ZxClass c_backup = {"SQLiteBackup", backup_release, NULL};
@@ -105,10 +145,11 @@ static ZxValue statement_backup_call(int op, ZxValue handle, int pages) {
   }
 }
 
-typedef struct {
+typedef struct Statement {
   sqlite3_stmt *stmt;
   StatementConnection *owner;
   struct StatementValue *values;
+  int borrowed;
 } Statement;
 
 /* sqlite3_column_value returns an unprotected value. Only pass it to
@@ -117,6 +158,7 @@ typedef struct StatementValue {
   sqlite3_value *value;
   struct StatementValue *next;
   struct StatementValue **link;
+  int borrowed;
 } StatementValue;
 
 static void value_invalidate(StatementValue *v) {
@@ -128,7 +170,9 @@ static void value_invalidate(StatementValue *v) {
     v->link = NULL;
     v->next = NULL;
   }
-  sqlite3_value_free(v->value);
+  if (!v->borrowed) {
+    sqlite3_value_free(v->value);
+  }
   v->value = NULL;
 }
 
@@ -169,9 +213,13 @@ static ZxValue statement_value(ZxRuntime *r, sqlite3_value *source, Statement *o
 
 static void statement_release(void *data) {
   Statement *s = data;
+  struct EngineFrame *f = engine_finalize();
   statement_clear_values(s);
-  sqlite3_finalize(s->stmt);
+  if (!s->borrowed) {
+    sqlite3_finalize(s->stmt);
+  }
   free(s);
+  engine_resume(f);
 }
 
 static const ZxClass c_statement = {"SQLiteStatement", statement_release, NULL};
@@ -187,94 +235,37 @@ static int statement_authorize(void *ctx, int action, const char *a, const char 
     c->reopening = 0;
     return SQLITE_OK;
   }
-  (void)schema;
   if (action == SQLITE_ATTACH || (action == SQLITE_PRAGMA && b &&
                                   (!sqlite3_stricmp(a, "temp_store_directory") ||
                                    !sqlite3_stricmp(a, "data_store_directory") ||
                                    !sqlite3_stricmp(a, "temp_store")))) {
     return SQLITE_DENY;
   }
+  if (c && c->hooks[ZSQL_HOOK_AUTHORIZER]) {
+    const char *const texts[] = {a, b, schema, trigger};
+    return hook_authorize(c->hooks[ZSQL_HOOK_AUTHORIZER], action, texts);
+  }
   return SQLITE_OK;
 }
 
-/* Only the exact memory name may reach a read/write open. SQLite accepts a
- * filename BOM in either byte order, independent of the database encoding. */
-static int memory_name16(const char *path, size_t n) {
-  unsigned short name[9];
-  if (n != 16 && n != 18) {
-    return 0;
-  }
-  memcpy(name, path, n);
-  int bom = n == 18;
-  if (bom && name[0] != 0xfeff && name[0] != 0xfffe) {
-    return 0;
-  }
-  for (int j = 0; j < 8; ++j) {
-    int unit = ":memory:"[j];
-    if (name[j + bom] != (bom && name[0] == 0xfffe ? unit << 8 : unit)) {
-      return 0;
-    }
-  }
-  return 1;
-}
-
-static ZxValue connection_open(ZxRuntime *r, int flags, char *path, size_t n, int utf16) {
-  StatementConnection *c = calloc(1, sizeof *c);
-  if (!c) {
-    return zx_number(SQLITE_NOMEM);
-  }
-  c->references = 1;
-  SqliteDatabase *db = &c->db;
-  int rc = SQLITE_CANTOPEN;
-  if (utf16) {
-    if (flags == (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) && memory_name16(path, n)) {
-      c->memory = 1;
-      rc = sqlite3_open16(path, &db->connection);
-    }
-  } else if (n == 8 && !memcmp(path, ":memory:", 8) &&
-      (flags == (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) ||
-       flags == SQLITE_OPEN_READWRITE || flags == SQLITE_OPEN_READONLY)) {
-    c->memory = 1;
-    c->readonly = flags == SQLITE_OPEN_READONLY;
-    rc = sqlite3_open_v2(":memory:", &db->connection, flags, NULL);
-  } else if (flags == SQLITE_OPEN_READONLY && !memchr(path, 0, n)) {
-    char *base = strrchr(path, '/');
-    if (base && valid_name(base + 1, strlen(base + 1))) {
-      db->name = malloc(strlen(base + 1) + 1);
-      if (!db->name) {
-        free(db);
-        return zx_number(SQLITE_NOMEM);
-      }
-      strcpy(db->name, base + 1);
-      /* Keep the root slash for files directly under / or C:/. */
-      if (base == path || (base - path == 2 && path[1] == ':')) {
-        base[1] = 0;
-      } else {
-        *base = 0;
-      }
-      if (valid_root(path, strlen(path))) {
-        sqlite_host_open_at(db, path, db->name, 1, 0, 0);
-        if (db->state == SQLITE_DATABASE_READY) {
-          rc = SQLITE_OK;
-        }
-      }
-    }
+/* Finish an open or release a failed one. */
+static int connection_prepare(StatementConnection *c, int rc) {
+  sqlite3 *db = c->db.connection;
+  if (!rc) {
+    rc = sql_text_register(db);
   }
   if (!rc) {
-    rc = sql_text_register(db->connection);
+    rc = sqlite3_exec(db, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL);
   }
   if (!rc) {
-    rc = sqlite3_exec(db->connection, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL);
-  }
-  if (!rc) {
-    rc = sqlite3_set_authorizer(db->connection, statement_authorize, c);
+    rc = sqlite3_set_authorizer(db, statement_authorize, c);
   }
   if (rc) {
-    database_finalize(db);
-    return zx_number(rc);
+    database_release(&c->db);
+  } else {
+    c->db.state = SQLITE_DATABASE_READY;
   }
-  db->state = SQLITE_DATABASE_READY;
-  return zx_userdata(r, &c_connection, c, zx_void());
+  return rc;
 }
 
 static int statement_integer(ZxValue v) {
@@ -396,8 +387,10 @@ typedef struct {
 
 static void blob_release(void *data) {
   StatementBlob *item = data;
+  struct EngineFrame *f = engine_finalize();
   sqlite3_blob_close(item->blob);
   free(item);
+  engine_resume(f);
 }
 
 static const ZxClass c_blob = {"SQLiteBlob", blob_release, NULL};
@@ -595,9 +588,7 @@ static ZxValue statement_origin(ZxRuntime *r, sqlite3_stmt *s, int op, int i) {
 #else
   (void)op;
 #endif
-  zx_throw(r,
-           zx_utf8(r, "SQLite column origins require SQLITE_ENABLE_COLUMN_METADATA"));
-  return zx_void();
+  engine_throw("SQLite column origins require SQLITE_ENABLE_COLUMN_METADATA");
 }
 
 /* The shared engine may omit the optional scan API. Its public header still
@@ -616,9 +607,7 @@ static ZxValue statement_scan(ZxRuntime *r, sqlite3_stmt *s, int request, int id
 #ifndef SQLITE_ENABLE_STMT_SCANSTATUS
   if (!sqlite3_stmt_scanstatus || !sqlite3_stmt_scanstatus_v2 ||
       !sqlite3_stmt_scanstatus_reset) {
-    zx_throw(
-        r, zx_utf8(r, "SQLite scan statistics require SQLITE_ENABLE_STMT_SCANSTATUS"));
-    return zx_void();
+    engine_throw("SQLite scan statistics require SQLITE_ENABLE_STMT_SCANSTATUS");
   }
 #endif
   if (request == ZSQL_SCANSTATUS_RESET) {
@@ -672,9 +661,8 @@ static ZxValue statement_scan(ZxRuntime *r, sqlite3_stmt *s, int request, int id
   (void)request;
   (void)idx;
   (void)args;
-  zx_throw(r, zx_utf8(r, "SQLite scan statistics require SQLite 3.41+ with "
-                         "SQLITE_ENABLE_STMT_SCANSTATUS"));
-  return zx_void();
+  engine_throw("SQLite scan statistics require SQLite 3.41+ with "
+               "SQLITE_ENABLE_STMT_SCANSTATUS");
 #endif
 }
 
@@ -805,8 +793,7 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
                       op == ZSQL_DB_CONFIG || prepare16 || op <= ZSQL_PREPARE ||
                       (op >= ZSQL_PREPARE_LEGACY && op <= ZSQL_DB_NAME) ||
                       (op >= ZSQL_GET_AUTOCOMMIT && op <= ZSQL_CLOSE_V2);
-  int opening = op == ZSQL_OPEN || op == ZSQL_OPEN16;
-  if (!opening && !global_text && (connection_op ? !conn : !s)) {
+  if (!global_text && (connection_op ? !conn : !s)) {
     return zx_number(SQLITE_MISUSE);
   }
   if ((prepare16 || prepare) &&
@@ -814,7 +801,7 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
              SQLITE_PREPARE_NO_VTAB))) {
     return zx_number(SQLITE_MISUSE);
   }
-  if (checkpoint || global_text || prepare16 || bind16 || opening || prepare ||
+  if (checkpoint || global_text || prepare16 || bind16 || prepare ||
       op == ZSQL_TXN_STATE || op == ZSQL_DB_READONLY || op == ZSQL_INDEX ||
       op == ZSQL_TEXT || op == ZSQL_BLOB || op == ZSQL_INT64) {
     const char *data = value.type == ZX_STRING ? zx_byte_view(r, value) : NULL;
@@ -854,9 +841,7 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     memcpy(text, data, n);
     text[n] = text[n + 1] = 0;
     ZxValue result;
-    if (opening) {
-      result = connection_open(r, i, text, n, op == ZSQL_OPEN16);
-    } else if (op == ZSQL_COMPLETE16) {
+    if (op == ZSQL_COMPLETE16) {
       result = zx_number(sqlite3_complete16(text));
     } else if (op == ZSQL_COMPILEOPTION_USED) {
       result = zx_number(sqlite3_compileoption_used(text));
@@ -890,14 +875,13 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
       }
       ZxValue handle = zx_void();
       if (stmt) {
-        Statement *item = malloc(sizeof *item);
+        Statement *item = calloc(1, sizeof *item);
         if (!item) {
           sqlite3_finalize(stmt);
           rc = SQLITE_NOMEM;
         } else {
           item->stmt = stmt;
           item->owner = c;
-          item->values = NULL;
           handle = zx_userdata(r, &c_statement, item, args[1]);
         }
       }
@@ -910,10 +894,19 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
   switch (op) {
   case ZSQL_CLOSE:
   case ZSQL_CLOSE_V2: {
+    /* Sessions use the connection until they are deleted. */
+    if (c->sessions) {
+      return zx_number(SQLITE_BUSY);
+    }
+    /* A connection with open objects lives on until the last one is released. */
+    int last = !sqlite3_next_stmt(conn, NULL) && c->references == 1;
     int rc = op == ZSQL_CLOSE ? sqlite3_close(conn) : sqlite3_close_v2(conn);
     if (!rc) {
       db->connection = NULL;
       db->state = SQLITE_DATABASE_CLOSED;
+      if (last) {
+        connection_calls_free(c);
+      }
     }
     return zx_number(rc);
   }
@@ -1041,8 +1034,7 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     }
     return zx_number(rc);
 #else
-    zx_throw(r, zx_utf8(r, "sqlite3_stmt_explain requires SQLite 3.43 or newer"));
-    return zx_void();
+    engine_throw("sqlite3_stmt_explain requires SQLite 3.43 or newer");
 #endif
   }
   case ZSQL_STMT_STATUS:
@@ -1083,6 +1075,9 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     }
     return statement_value(r, sqlite3_column_value(s, i), holder, args[1]);
   case ZSQL_FINALIZE:
+    if (holder->borrowed) {
+      return zx_number(SQLITE_MISUSE);
+    }
     statement_clear_values(holder);
     holder->stmt = NULL;
     return zx_number(sqlite3_finalize(s));

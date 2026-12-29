@@ -281,4 +281,8 @@ static inline void sqlite3_free(void *p) {
 #endif
 #include "ziran_sqlite_str.h"
 #include "ziran_sqlite_filename.h"
+#if !__STDC_HOSTED__ && !defined(__GNUC__) && !defined(__clang__) && !defined(_MSC_VER)
+#include "engine.h"
+#include "functions.h"
+#endif
 #endif

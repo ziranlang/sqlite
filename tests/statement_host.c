@@ -7,10 +7,19 @@ static ZxValue request(ZxRuntime *r, int op, ZxValue handle, int i, ZxValue payl
   return zx_call(r, zx_native(r, zx_utf8(r, "sqlite.statement")), args, 4);
 }
 
+static ZxValue open_request(ZxRuntime *r, int flags, ZxValue path) {
+  char *name = zx_to_utf8(r, path);
+  EngineFrame f;
+  engine_enter(r, &f);
+  ZxValue result = connection_start(r, name, 0, flags, NULL, 0);
+  engine_leave(&f);
+  free(name);
+  return result;
+}
+
 static void check_values(ZxRuntime *r) {
   ZxValue empty = zx_void();
-  ZxValue db = request(r, ZSQL_OPEN, empty, SQLITE_OPEN_READWRITE,
-                       zx_byte_string(r, ":memory:", 8));
+  ZxValue db = open_request(r, SQLITE_OPEN_READWRITE, zx_byte_string(r, ":memory:", 8));
   const char *sql = "select 11, 22 union all select 33, 44";
   ZxValue reply = request(r, ZSQL_PREPARE, db, 0, zx_byte_string(r, sql, strlen(sql)));
   ZxValue stmt = zx_get(r, reply, zx_number(1));
@@ -87,8 +96,8 @@ static void check_values(ZxRuntime *r) {
 
 static void check_backup(ZxRuntime *r, ZxValue file) {
   ZxValue none = zx_void();
-  ZxValue memory = request(r, ZSQL_OPEN, none, SQLITE_OPEN_READWRITE,
-                           zx_byte_string(r, ":memory:", 8));
+  ZxValue memory =
+      open_request(r, SQLITE_OPEN_READWRITE, zx_byte_string(r, ":memory:", 8));
   ZxValue main_name = zx_byte_string(r, "main", 4);
   ZxValue parts[] = {file, main_name, main_name};
   ZxValue info = zx_array(r, parts, 3);
@@ -126,8 +135,8 @@ static void check_backup(ZxRuntime *r, ZxValue file) {
 /* Leave a partially stepped backup for the runtime finalizers. */
 static void unfinished_backup(ZxRuntime *r) {
   ZxValue path = zx_byte_string(r, ":memory:", 8);
-  ZxValue src = request(r, ZSQL_OPEN, zx_void(), SQLITE_OPEN_READWRITE, path);
-  ZxValue dest = request(r, ZSQL_OPEN, zx_void(), SQLITE_OPEN_READWRITE, path);
+  ZxValue src = open_request(r, SQLITE_OPEN_READWRITE, path);
+  ZxValue dest = open_request(r, SQLITE_OPEN_READWRITE, path);
   ZxValue sql = zx_byte_string(r, "create table t(x)", 17);
   ZxValue stmt = zx_get(r, request(r, ZSQL_PREPARE, src, 0, sql), zx_number(1));
   assert(request(r, ZSQL_STEP, stmt, 0, zx_void()).number == SQLITE_DONE);
@@ -150,8 +159,7 @@ static void check_images(ZxRuntime *r, ZxValue file) {
   assert(statement_authorize(&conn, SQLITE_ATTACH, "x", NULL, NULL, NULL) ==
          SQLITE_DENY);
   ZxValue none = zx_void();
-  ZxValue db = request(r, ZSQL_OPEN, none, SQLITE_OPEN_READWRITE,
-                       zx_byte_string(r, ":memory:", 8));
+  ZxValue db = open_request(r, SQLITE_OPEN_READWRITE, zx_byte_string(r, ":memory:", 8));
   ZxValue main_name = zx_byte_string(r, "main", 4);
   ZxValue parts[] = {main_name, zx_byte_string(r, "bad", 3), zx_number(3)};
   ZxValue payload = zx_array(r, parts, 3);
@@ -178,8 +186,7 @@ static void check_images(ZxRuntime *r, ZxValue file) {
   parts[1] = zx_utf8(r, "bad");
   assert(request(r, ZSQL_DESERIALIZE, db, 0, zx_array(r, parts, 3)).number ==
          SQLITE_MISUSE);
-  ZxValue ro = request(r, ZSQL_OPEN, none, SQLITE_OPEN_READONLY,
-                       zx_byte_string(r, ":memory:", 8));
+  ZxValue ro = open_request(r, SQLITE_OPEN_READONLY, zx_byte_string(r, ":memory:", 8));
   assert(request(r, ZSQL_DESERIALIZE, ro, 0, payload).number == SQLITE_READONLY);
   assert(request(r, ZSQL_CLOSE, ro, 0, none).number == SQLITE_OK);
   const char *sql = "select * from sqlite_schema";
@@ -218,7 +225,8 @@ static void check_wal(ZxRuntime *r, const char *path) {
   assert(!sqlite3_open(path, &reader));
   assert(!sqlite3_exec(reader, "BEGIN; SELECT * FROM logs", NULL, NULL, NULL));
   assert(!sqlite3_exec(writer, "INSERT INTO logs VALUES(2)", NULL, NULL, NULL));
-  ZxValue reply = request(r, ZSQL_WAL_CHECKPOINT_V2, db, SQLITE_CHECKPOINT_FULL, schema);
+  ZxValue reply =
+      request(r, ZSQL_WAL_CHECKPOINT_V2, db, SQLITE_CHECKPOINT_FULL, schema);
   assert(zx_get(r, reply, zx_number(0)).number == SQLITE_BUSY);
   int log = (int)zx_get(r, reply, zx_number(1)).number;
   int done = (int)zx_get(r, reply, zx_number(2)).number;
@@ -240,9 +248,16 @@ static void check_file(ZxRuntime *r, const char *path) {
                       NULL, NULL, NULL) == SQLITE_OK);
   assert(!sqlite3_close(fixture));
   ZxValue name = zx_byte_string(r, path, strlen(path));
-  assert(request(r, ZSQL_OPEN, zx_void(), SQLITE_OPEN_READWRITE, name).number ==
+  const int unknown = SQLITE_OPEN_READWRITE | SQLITE_OPEN_WAL;
+  assert(open_request(r, unknown, name).number == SQLITE_MISUSE);
+  assert(open_request(r, SQLITE_OPEN_READWRITE, zx_utf8(r, "relative")).number ==
          SQLITE_CANTOPEN);
-  ZxValue db = request(r, ZSQL_OPEN, zx_void(), SQLITE_OPEN_READONLY, name);
+  assert(open_request(r, SQLITE_OPEN_READWRITE, zx_utf8(r, "/missing/file")).number ==
+         SQLITE_CANTOPEN);
+  ZxValue writer = open_request(r, SQLITE_OPEN_READWRITE, name);
+  assert(!((StatementConnection *)zx_userdata_data(writer, &c_connection))->memory);
+  assert(!request(r, ZSQL_CLOSE, writer, 0, zx_void()).number);
+  ZxValue db = open_request(r, SQLITE_OPEN_READONLY, name);
   assert(zx_userdata_data(db, &c_connection));
   check_images(r, db);
   check_backup(r, db);

@@ -1,3 +1,4 @@
+#include "engine_optional.h"
 #include "database.h"
 #include "sql_text.h"
 
@@ -482,10 +483,49 @@ static ZxValue sqlite_open_at(ZxRuntime *r, ZxValue self, const ZxValue *args,
 }
 
 #include "statement_provider.h"
+#include "engine_provider.h"
+#include "function_provider.h"
+#include "vfs_provider.h"
+#include "open_provider.h"
+#include "process_provider.h"
+#include "vtab_provider.h"
+#include "session_provider.h"
+
+static ZxValue statement_native(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                                size_t count) {
+  EngineFrame f;
+  engine_enter(r, &f);
+  ZxValue result = statement_call(r, self, args, count);
+  engine_leave(&f);
+  return result;
+}
+
+static ZxValue engine_native(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                             size_t count) {
+#define ENGINE_ENTRY(name, function) op_##function,
+  static void (*const operations[])(int64_t *) = {ZSQL_ENGINE_OPERATIONS(ENGINE_ENTRY)};
+#undef ENGINE_ENTRY
+  (void)self;
+  if (count != 2 || !statement_integer(args[0]) || args[0].number < 0 ||
+      args[0].number >= ZSQL_ENGINE_COUNT || args[1].type != ZX_NUMBER ||
+      !(args[1].number > 0 && args[1].number <= UINT32_MAX)) {
+    zx_throw(r, zx_utf8(r, "sqlite.engine: unknown operation"));
+  }
+  uint32_t address = (uint32_t)args[1].number;
+  int64_t at[ZSQL_SLOTS];
+  EngineFrame f;
+  engine_enter(r, &f);
+  memcpy(at, engine_bytes(address, sizeof at), sizeof at);
+  operations[(int)args[0].number](at);
+  engine_store(address, at, sizeof at);
+  engine_leave(&f);
+  return zx_void();
+}
 
 void zx_sqlite_register(ZxRuntime *r, void *platform) {
   (void)platform;
-  zx_register_native(r, "sqlite.statement", statement_call);
+  zx_register_native(r, "sqlite.statement", statement_native);
+  zx_register_native(r, "sqlite.engine", engine_native);
   zx_register_native(r, "sqlite.open", sqlite_open);
   zx_register_native(r, "sqlite.int64", sqlite_make_int64);
   zx_register_native(r, "sqlite.openAt", sqlite_open_at);
