@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Use C99 SQLite connections and prepared statements from ZX with exact 64-bit integers.
+- Inspect SQLite transactions, exact row IDs, change counts and prepared statements from C99 on ZX.
 
 - Support SQLite string comparisons, LIKE, GLOB, SQL completion and keyword lookup in portable C99.
 

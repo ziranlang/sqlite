@@ -84,6 +84,26 @@ db.run("INSERT INTO item VALUES (?, ?)", [int64("9007199254740993"), new Uint8Ar
 db.close();
 ```
 
+## C99 clients on ZX
+
+Include `<sqlite3.h>` and see `tests/statement.c` for a runnable caller. The
+`sqlite.statement` provider reuses the host SQLite engine (public domain,
+3.38 or newer for `sqlite3_error_offset`). Only the provider holds native
+pointers. Use `sqlite3_open(":memory:", &db)` for writes. File connections
+require `sqlite3_open_v2` with `SQLITE_OPEN_READONLY`, a checked absolute path
+and a null VFS. SQL cannot attach databases or redirect temporary storage.
+
+`sqlite3_prepare_v3` accepts zero or combinations of `SQLITE_PREPARE_PERSISTENT`,
+`SQLITE_PREPARE_NORMALIZE` and `SQLITE_PREPARE_NO_VTAB`. Inspect parameters,
+statement activity, execution counters, declared column types and SQL through
+the SQLite C calls. Free expanded SQL with `sqlite3_free`. Finalize every
+statement, including those still running when `sqlite3_close_v2` returns.
+Row IDs and 64-bit change counters cross ZX as eight bytes to preserve precision.
+
+Run `python3 tests/statement.py` here to exercise the same C caller against
+native SQLite and the registered ZX provider, then check permission failures,
+invalid requests and stale handles directly on the provider.
+
 ## Focused verification and reuse
 
 Run `python3 tests/run.py` from this module in the SDK checkout. It uses the

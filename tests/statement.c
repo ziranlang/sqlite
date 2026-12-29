@@ -9,7 +9,69 @@ static int row(void *p, int n, char **values, char **names) {
   return 0;
 }
 
+static void connection_state(void) {
+  sqlite3 *db = NULL;
+  sqlite3_stmt *s = NULL, *other = NULL;
+  const char *tail = NULL;
+  assert(!sqlite3_open(":memory:", &db));
+  assert(sqlite3_get_autocommit(db));
+  assert(!sqlite3_exec(db, "create table q(x BLOB unique); begin", NULL, NULL, NULL));
+  assert(!sqlite3_get_autocommit(db));
+  assert(!sqlite3_prepare_v3(db, "insert into q(rowid,x) values(:key,?3);more", -1,
+                             SQLITE_PREPARE_PERSISTENT, &s, &tail));
+  assert(!strcmp(tail, "more") && !sqlite3_stmt_readonly(s));
+  assert(sqlite3_db_handle(s) == db && sqlite3_next_stmt(db, NULL) == s);
+  assert(sqlite3_bind_parameter_count(s) == 3);
+  const char *key = sqlite3_bind_parameter_name(s, 1);
+  assert(!strcmp(key, ":key") && !sqlite3_bind_parameter_name(s, 2));
+  assert(!strcmp(sqlite3_bind_parameter_name(s, 3), "?3"));
+  assert(!sqlite3_bind_parameter_name(s, 4));
+  assert(!sqlite3_bind_int64(s, 1, 9007199254740993LL));
+  assert(!sqlite3_bind_zeroblob(s, 3, 7));
+  assert(!strcmp(sqlite3_sql(s), "insert into q(rowid,x) values(:key,?3);"));
+  char *expanded = sqlite3_expanded_sql(s);
+  assert(expanded && strstr(expanded, "9007199254740993"));
+  sqlite3_free(expanded);
+  assert(sqlite3_step(s) == SQLITE_DONE && !strcmp(key, ":key"));
+  assert(sqlite3_last_insert_rowid(db) == 9007199254740993LL);
+  assert(sqlite3_changes(db) == 1 && sqlite3_changes64(db) == 1);
+  assert(!sqlite3_exec(db, "insert into q values(NULL)", NULL, NULL, NULL));
+  assert(sqlite3_total_changes(db) == 2 && sqlite3_total_changes64(db) == 2);
+  assert(!sqlite3_prepare_v2(db, "select x,1 from q order by rowid", -1, &other, NULL));
+  assert(sqlite3_next_stmt(db, other) == s && !sqlite3_next_stmt(db, s));
+  assert(!sqlite3_finalize(s));
+  assert(sqlite3_stmt_readonly(other) && !sqlite3_stmt_busy(other));
+  assert(!sqlite3_data_count(other) && !sqlite3_stmt_isexplain(other));
+  const char *decl = sqlite3_column_decltype(other, 0);
+  assert(!strcmp(decl, "BLOB"));
+  assert(!sqlite3_column_decltype(other, 1));
+  assert(sqlite3_step(other) == SQLITE_ROW && sqlite3_stmt_busy(other));
+  assert(sqlite3_data_count(other) == 2 && sqlite3_column_bytes(other, 0) == 7);
+  assert(!strcmp(decl, "BLOB"));
+  assert(sqlite3_stmt_status(other, SQLITE_STMTSTATUS_VM_STEP, 1) > 0);
+  assert(!sqlite3_stmt_status(other, SQLITE_STMTSTATUS_VM_STEP, 0));
+  assert(!sqlite3_finalize(other) && !sqlite3_next_stmt(db, NULL));
+  assert(!sqlite3_prepare_v2(db, "select * from q", -1, &s, NULL));
+  assert(!strcmp(sqlite3_column_name(s, 0), "x"));
+  assert(!sqlite3_exec(db, "alter table q rename column x to y", NULL, NULL, NULL));
+  assert(sqlite3_step(s) == SQLITE_ROW && !strcmp(sqlite3_column_name(s, 0), "y"));
+  assert(!sqlite3_finalize(s));
+  assert(!sqlite3_extended_result_codes(db, 1));
+  assert(sqlite3_exec(db, "insert into q values(zeroblob(7))", NULL, NULL, NULL) ==
+         SQLITE_CONSTRAINT_UNIQUE);
+  assert(sqlite3_extended_errcode(db) == SQLITE_CONSTRAINT_UNIQUE);
+  assert(!sqlite3_exec(db, "rollback", NULL, NULL, NULL) && sqlite3_get_autocommit(db));
+  assert(sqlite3_prepare_v2(db, "select from", -1, &s, NULL) == SQLITE_ERROR);
+  assert(sqlite3_error_offset(db) == 7);
+  assert(!sqlite3_prepare_v2(db, "explain select 1", -1, &s, NULL));
+  assert(sqlite3_stmt_isexplain(s) == 1);
+  assert(!sqlite3_close_v2(db));
+  assert(sqlite3_step(s) == SQLITE_ROW);
+  assert(!sqlite3_finalize(s));
+}
+
 int main(void) {
+  connection_state();
   sqlite3 *db = NULL;
   sqlite3_stmt *s = NULL;
   const char *tail = NULL;
