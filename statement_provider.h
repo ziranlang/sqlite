@@ -457,18 +457,20 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
   if (op >= ZSQL_BLOB_BYTES && op <= ZSQL_BLOB_CLOSE) {
     return statement_blob_call(r, op, args[1], i, value);
   }
-  int connection_op =
-      op <= ZSQL_PREPARE || (op >= ZSQL_GET_AUTOCOMMIT && op <= ZSQL_CLOSE_V2);
+  int prepare16 = op == ZSQL_PREPARE16 || op == ZSQL_PREPARE16_LEGACY;
+  int bind16 = op == ZSQL_TEXT16 || op == ZSQL_TEXT16LE || op == ZSQL_TEXT16BE;
+  int connection_op = prepare16 || op <= ZSQL_PREPARE ||
+                      (op >= ZSQL_GET_AUTOCOMMIT && op <= ZSQL_CLOSE_V2);
   if (op != ZSQL_OPEN && (connection_op ? !conn : !s)) {
     return zx_number(SQLITE_MISUSE);
   }
-  if (op == ZSQL_PREPARE &&
+  if ((prepare16 || op == ZSQL_PREPARE) &&
       (i & ~(SQLITE_PREPARE_PERSISTENT | SQLITE_PREPARE_NORMALIZE |
              SQLITE_PREPARE_NO_VTAB))) {
     return zx_number(SQLITE_MISUSE);
   }
-  if (op == ZSQL_OPEN || op == ZSQL_PREPARE || op == ZSQL_INDEX || op == ZSQL_TEXT ||
-      op == ZSQL_BLOB || op == ZSQL_INT64) {
+  if (prepare16 || bind16 || op == ZSQL_OPEN || op == ZSQL_PREPARE ||
+      op == ZSQL_INDEX || op == ZSQL_TEXT || op == ZSQL_BLOB || op == ZSQL_INT64) {
     const char *data = value.type == ZX_STRING ? zx_byte_view(r, value) : NULL;
     if (!data) {
       return zx_number(SQLITE_MISUSE);
@@ -476,6 +478,13 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     size_t n = value.heap->length;
     if (n > INT_MAX) {
       return zx_number(SQLITE_TOOBIG);
+    }
+    if (op == ZSQL_TEXT16) {
+      return zx_number(sqlite3_bind_text16(s, i, data, (int)n, SQLITE_TRANSIENT));
+    }
+    if (bind16) {
+      unsigned char enc = op == ZSQL_TEXT16LE ? SQLITE_UTF16LE : SQLITE_UTF16BE;
+      return zx_number(sqlite3_bind_text64(s, i, data, n, SQLITE_TRANSIENT, enc));
     }
     if (op == ZSQL_TEXT) {
       return zx_number(sqlite3_bind_text(s, i, data, (int)n, SQLITE_TRANSIENT));
@@ -489,12 +498,12 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
       }
       return zx_number(sqlite3_bind_int64(s, i, statement_decode_int64(data)));
     }
-    char *text = malloc(n + 1);
+    char *text = malloc(n + 2);
     if (!text) {
       return zx_number(SQLITE_NOMEM);
     }
     memcpy(text, data, n);
-    text[n] = 0;
+    text[n] = text[n + 1] = 0;
     ZxValue result;
     if (op == ZSQL_OPEN) {
       result = connection_open(r, i, text, n);
@@ -503,7 +512,16 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     } else {
       const char *tail = text;
       sqlite3_stmt *stmt = NULL;
-      int rc = sqlite3_prepare_v3(conn, text, (int)n, (unsigned)i, &stmt, &tail);
+      int rc;
+      if (prepare16) {
+        const void *end = text;
+        rc = op == ZSQL_PREPARE16_LEGACY
+                 ? sqlite3_prepare16(conn, text, (int)n, &stmt, &end)
+                 : sqlite3_prepare16_v3(conn, text, (int)n, (unsigned)i, &stmt, &end);
+        tail = end;
+      } else {
+        rc = sqlite3_prepare_v3(conn, text, (int)n, (unsigned)i, &stmt, &tail);
+      }
       ZxValue handle = zx_void();
       if (stmt) {
         Statement *item = malloc(sizeof *item);
@@ -627,6 +645,26 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
   }
   case ZSQL_TYPE:
     return zx_number(sqlite3_column_type(s, i));
+  case ZSQL_NAME16:
+  case ZSQL_DECLTYPE16: {
+    const unsigned char *p = op == ZSQL_NAME16 ? sqlite3_column_name16(s, i)
+                                               : sqlite3_column_decltype16(s, i);
+    if (!p) {
+      return zx_void();
+    }
+    size_t n = 0;
+    while (p[n] || p[n + 1]) {
+      n += 2;
+    }
+    return zx_numeric_array(r, ZX_TA_U8, p, n);
+  }
+  case ZSQL_BYTES16:
+    return zx_number(sqlite3_column_bytes16(s, i));
+  case ZSQL_GET_TEXT16: {
+    const void *p = sqlite3_column_text16(s, i);
+    return p ? zx_numeric_array(r, ZX_TA_U8, p, (size_t)sqlite3_column_bytes16(s, i))
+             : zx_void();
+  }
   case ZSQL_BYTES:
     return zx_number(sqlite3_column_bytes(s, i));
   case ZSQL_GET_TEXT:

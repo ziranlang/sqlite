@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prepare UTF-16 SQL, bind native or explicit byte orders and read UTF-16 columns from C99 on ZX.
+
 - Copy SQLite databases incrementally with online backup and page progress from C99 on ZX.
 
 - Inspect, convert and duplicate SQLite column values from C99 on ZX.

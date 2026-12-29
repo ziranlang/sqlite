@@ -100,6 +100,15 @@ the SQLite C calls. Free expanded SQL with `sqlite3_free`. Finalize every
 statement, including those still running when `sqlite3_close_v2` returns.
 Row IDs and 64-bit change counters cross ZX as eight bytes to preserve precision.
 
+`sqlite3_prepare16`, `sqlite3_prepare16_v2` and `sqlite3_prepare16_v3` return
+an SQL tail in the caller’s original buffer. Pass byte lengths to these calls,
+`sqlite3_bind_text16` and `sqlite3_bind_text64`. Negative lengths on the signed
+interfaces scan for a full zero code unit. Explicit lengths preserve embedded
+NULs in bound text. The provider uses SQLite for BOM handling, LE/BE conversion
+and malformed sequences. ZX copies binding data before returning. Read
+`sqlite3_column_text16` with `sqlite3_column_bytes16` before stepping or resetting.
+UTF-16 column names and declared types survive until reprepare or finalize.
+
 `sqlite3_column_value` borrows a result from the current row until step, reset,
 or finalize. Use `sqlite3_value_dup` for an independent value and release it
 with `sqlite3_value_free`. The provider protects borrowed results with SQLite’s

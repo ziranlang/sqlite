@@ -230,7 +230,87 @@ static void online_backup(void) {
   assert(!sqlite3_close(dest));
 }
 
+static int released;
+
+static void release_text(void *p) {
+  assert(p);
+  released++;
+}
+
+static void utf16_statements(void) {
+  sqlite3 *db = NULL;
+  sqlite3_stmt *s = NULL;
+  const void *tail = NULL;
+  const unsigned short sql[] = {'s', 'e',  'l', 'e', 'c', 't', ' ',
+                                39,  0xe9, 39,  ';', 'x', 0};
+  assert(!sqlite3_open(":memory:", &db));
+  assert(!sqlite3_prepare_v2(db, "select sqlite_version()", -1, &s, NULL));
+  assert(sqlite3_step(s) == SQLITE_ROW);
+  printf("SQLite engine %s\n", (const char *)sqlite3_column_text(s, 0));
+  assert(!sqlite3_finalize(s));
+  assert(!sqlite3_prepare16_v3(db, sql, -1, SQLITE_PREPARE_PERSISTENT, &s, &tail));
+  assert(tail == sql + 11 && sqlite3_step(s) == SQLITE_ROW);
+  assert(sqlite3_column_bytes16(s, 0) == 2);
+  assert(!strcmp((const char *)sqlite3_column_text(s, 0), "\303\251"));
+  assert(!sqlite3_finalize(s));
+  assert(!sqlite3_prepare16_v2(db, sql, 20, &s, &tail) && tail == sql + 10);
+  assert(!sqlite3_finalize(s));
+  assert(!sqlite3_prepare16(db, sql, 22, &s, &tail) && tail == sql + 11);
+  assert(!sqlite3_finalize(s));
+
+  const char *big = "\376\377\0s\0e\0l\0e\0c\0t\0 \0?\0\0\0x";
+  assert(!sqlite3_prepare16_v2(db, big, 22, &s, NULL));
+  assert(sqlite3_bind_text16(s, 2, sql, 2, release_text) == SQLITE_RANGE);
+  assert(released == 1);
+  assert(!sqlite3_bind_text64(s, 1, "", 0, SQLITE_STATIC, SQLITE_UTF16));
+  assert(sqlite3_step(s) == SQLITE_ROW && sqlite3_column_type(s, 0) == SQLITE_TEXT);
+  assert(!sqlite3_column_bytes16(s, 0) &&
+         !memcmp(sqlite3_column_text16(s, 0), "\0", 2));
+  assert(!sqlite3_finalize(s));
+
+  assert(!sqlite3_exec(db, "create table t(x TEXT); insert into t values('abc'),('d')",
+                       NULL, NULL, NULL));
+  assert(!sqlite3_prepare_v2(db, "select x from t", -1, &s, NULL));
+  const void *name = sqlite3_column_name16(s, 0);
+  const void *type = sqlite3_column_decltype16(s, 0);
+  assert(sqlite3_step(s) == SQLITE_ROW && sqlite3_column_bytes16(s, 0) == 6);
+  assert(!memcmp(sqlite3_column_text16(s, 0), "a\0b\0c\0\0", 8));
+  assert(sqlite3_step(s) == SQLITE_ROW &&
+         !memcmp(sqlite3_column_text16(s, 0), "d\0\0", 4));
+  assert(!memcmp(name, "x\0\0", 4) && !memcmp(type, "T\0E\0X\0T\0\0", 10));
+  assert(!sqlite3_finalize(s));
+
+  assert(!sqlite3_prepare_v2(db, "select ?,?,?,?,hex(?),hex(?),?", -1, &s, NULL));
+  unsigned short text[] = {'A', 0, 0xd83d, 0xde00, 0};
+  const char *le = "A\0\0\0\075\330\0\336";
+  const char *be = "\0A\0\0\330\075\336\0";
+  assert(!sqlite3_bind_text16(s, 1, text, 8, SQLITE_TRANSIENT));
+  text[0] = 'B';
+  assert(!sqlite3_bind_text16(s, 2, text, -1, SQLITE_TRANSIENT));
+  assert(!sqlite3_bind_text64(s, 3, le, 8, SQLITE_STATIC, SQLITE_UTF16LE));
+  assert(!sqlite3_bind_text64(s, 4, be, 8, SQLITE_STATIC, SQLITE_UTF16BE));
+  assert(!sqlite3_bind_text16(s, 5, "\376\377\0Zx", 5, SQLITE_TRANSIENT));
+  assert(!sqlite3_bind_text64(s, 6, "\330\0", 2, release_text, SQLITE_UTF16BE));
+  assert(!sqlite3_bind_text16(s, 7, NULL, -1, release_text));
+  assert(sqlite3_step(s) == SQLITE_ROW);
+  assert(!memcmp(sqlite3_column_text16(s, 0), le, 8));
+  assert(sqlite3_column_bytes16(s, 0) == 8 && sqlite3_column_bytes(s, 0) == 6);
+  assert(!strcmp((const char *)sqlite3_column_text(s, 1), "B"));
+  assert(!memcmp(sqlite3_column_text16(s, 2), le, 8));
+  sqlite3_value *v = sqlite3_value_dup(sqlite3_column_value(s, 3));
+  assert(!strcmp((const char *)sqlite3_column_text(s, 4), "5A"));
+  assert(!strcmp((const char *)sqlite3_column_text(s, 5), "EDA080"));
+  assert(!sqlite3_column_text16(s, 6) && !sqlite3_column_bytes16(s, 6));
+  assert(!sqlite3_finalize(s) && released == 2);
+  assert(!memcmp(sqlite3_value_text16be(v), be, 8) && sqlite3_value_bytes16(v) == 8);
+  assert(!memcmp(sqlite3_value_text16le(v), le, 8));
+  assert(!memcmp(sqlite3_value_text16(v), le, 8));
+  sqlite3_value_free(v);
+  assert(!sqlite3_close(db));
+}
+
 int main(void) {
+  utf16_statements();
   online_backup();
   bound_null();
   column_values();
