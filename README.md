@@ -209,6 +209,21 @@ Run `python3 tests/statement.py` here to exercise the same C caller against
 native SQLite and the registered ZX provider, then check permission failures,
 invalid requests and stale handles directly on the provider.
 
+### Filename metadata
+
+Use `sqlite3_create_filename` to construct database, journal and WAL names with
+an ordered list of URI key/value pairs. `sqlite3_filename_database`,
+`sqlite3_filename_journal` and `sqlite3_filename_wal` return borrowed names.
+Pass any of these names to `sqlite3_uri_key`, `sqlite3_uri_parameter`,
+`sqlite3_uri_boolean` or `sqlite3_uri_int64`. Free the original handle once
+with `sqlite3_free_filename`. Plain strings are invalid as filename handles.
+These helpers perform no file operations and grant no additional access.
+
+The portable implementation follows SQLite 3.50.4’s public-domain `main.c`,
+`pragma.c` and `util.c` for the packed filename layout and numeric rules. It
+reuses the module’s ASCII comparison and the ZX allocator. Run
+`python3 -B tests/portable.py` to compare the C99 and ZX callers with SQLite.
+
 ## Focused verification and reuse
 
 Run `python3 tests/run.py` from this module in the SDK checkout. It uses the
