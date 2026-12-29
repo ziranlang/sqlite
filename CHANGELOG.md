@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inspect SQLite query plans, measure scans and reset statement counters from C99 on ZX.
+
 - Read source database, table and column names in UTF-8 and UTF-16 from SQLite queries on ZX.
 
 - Inspect SQLite engine memory usage, reset peak counters and request memory release from C99 on ZX.

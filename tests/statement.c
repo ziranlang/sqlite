@@ -410,6 +410,68 @@ static void no_origin(sqlite3_stmt *s, int i) {
   assert(!sqlite3_column_origin_name16(s, i));
 }
 
+static void scan_statistics(void) {
+  sqlite3 *db = NULL;
+  sqlite3_stmt *s = NULL;
+  assert(!sqlite3_open(":memory:", &db));
+  assert(!sqlite3_exec(db, "create table items(v); insert into items values(3),(1),(2)",
+                       NULL, NULL, NULL));
+  const char *sql = "select v from items where v>? order by v";
+  assert(!sqlite3_prepare_v2(db, sql, -1, &s, NULL));
+  assert(!sqlite3_bind_int(s, 1, 1));
+  assert(!strcmp(sqlite3_column_name(s, 0), "v"));
+  assert(sqlite3_step(s) == SQLITE_ROW && sqlite3_column_int(s, 0) == 2);
+  assert(sqlite3_stmt_explain(s, 2) != SQLITE_OK);
+  assert(sqlite3_column_int(s, 0) == 2);
+  assert(sqlite3_step(s) == SQLITE_ROW && sqlite3_step(s) == SQLITE_DONE);
+  sqlite3_int64 loops = -2, visits = -2, cycles = -2;
+  double est = -2;
+  int id = -1, parent = -1;
+  const char *name = NULL, *plan = NULL, *sort = NULL;
+  assert(!sqlite3_stmt_scanstatus(s, 0, SQLITE_SCANSTAT_NLOOP, &loops) && loops == 1);
+  assert(!sqlite3_stmt_scanstatus(s, 0, SQLITE_SCANSTAT_NVISIT, &visits) &&
+         visits == 3);
+  assert(!sqlite3_stmt_scanstatus(s, 0, SQLITE_SCANSTAT_EST, &est) && est > 0);
+  assert(!sqlite3_stmt_scanstatus(s, 0, SQLITE_SCANSTAT_NAME, &name) &&
+         !strcmp(name, "items"));
+  assert(!sqlite3_stmt_scanstatus(s, 0, SQLITE_SCANSTAT_EXPLAIN, &plan) &&
+         strstr(plan, "SCAN items"));
+  assert(!sqlite3_stmt_scanstatus(s, 0, SQLITE_SCANSTAT_SELECTID, &id) && id > 0);
+  assert(!sqlite3_stmt_scanstatus(s, 0, SQLITE_SCANSTAT_PARENTID, &parent) &&
+         parent == 0);
+  assert(!sqlite3_stmt_scanstatus_v2(s, -1, SQLITE_SCANSTAT_NCYCLE, 0, &cycles) &&
+         cycles >= -1);
+  assert(sqlite3_stmt_scanstatus(s, 1, SQLITE_SCANSTAT_NVISIT, &visits) && visits == 3);
+  assert(!sqlite3_stmt_scanstatus_v2(s, 1, SQLITE_SCANSTAT_EXPLAIN,
+                                     SQLITE_SCANSTAT_COMPLEX, &sort));
+  assert(sort && strstr(sort, "ORDER BY"));
+  const char *missing = name;
+  assert(!sqlite3_stmt_scanstatus_v2(s, 1, SQLITE_SCANSTAT_NAME,
+                                     SQLITE_SCANSTAT_COMPLEX, &missing) &&
+         !missing);
+  assert(sqlite3_stmt_scanstatus_v2(s, 99, SQLITE_SCANSTAT_SELECTID,
+                                    SQLITE_SCANSTAT_COMPLEX, &id) &&
+         id > 0);
+  sqlite3_stmt_scanstatus_reset(s);
+  assert(!sqlite3_stmt_scanstatus(s, 0, SQLITE_SCANSTAT_NVISIT, &visits) && !visits);
+  assert(!strcmp(name, "items") && strstr(plan, "SCAN items"));
+  assert(!sqlite3_reset(s));
+  assert(!sqlite3_stmt_explain(s, 2) && sqlite3_stmt_isexplain(s) == 2);
+  assert(sqlite3_column_count(s) == 4 && !strcmp(sqlite3_column_name(s, 3), "detail"));
+  assert(sqlite3_step(s) == SQLITE_ROW && sqlite3_column_int(s, 0) == id);
+  assert(strstr((const char *)sqlite3_column_text(s, 3), "SCAN items"));
+  assert(!sqlite3_reset(s));
+  assert(!sqlite3_stmt_explain(s, 1) && sqlite3_stmt_isexplain(s) == 1);
+  assert(sqlite3_column_count(s) == 8 && !strcmp(sqlite3_column_name(s, 1), "opcode"));
+  assert(sqlite3_step(s) == SQLITE_ROW && sqlite3_column_text(s, 1));
+  assert(!sqlite3_reset(s));
+  assert(!sqlite3_stmt_explain(s, 0) && !sqlite3_stmt_isexplain(s));
+  assert(!strcmp(sqlite3_sql(s), sql) && sqlite3_column_count(s) == 1);
+  assert(sqlite3_step(s) == SQLITE_ROW && sqlite3_column_int(s, 0) == 2);
+  assert(!sqlite3_finalize(s));
+  assert(!sqlite3_close(db));
+}
+
 static void column_origins(void) {
   sqlite3 *db = NULL;
   sqlite3_stmt *s = NULL;
@@ -619,6 +681,7 @@ int main(void) {
   engine_info();
   database_status();
   result_tables();
+  scan_statistics();
   column_origins();
   utf16_statements();
   online_backup();

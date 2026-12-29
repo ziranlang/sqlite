@@ -573,6 +573,84 @@ static ZxValue statement_origin(ZxRuntime *r, sqlite3_stmt *s, int op, int i) {
   return zx_void();
 }
 
+/* The shared engine may omit the optional scan API. Its public header still
+ * declares the functions even when the library does not export them. */
+#if SQLITE_VERSION_NUMBER >= 3041000 && defined(__ELF__) && defined(__GNUC__) &&       \
+    !defined(SQLITE_ENABLE_STMT_SCANSTATUS)
+#pragma weak sqlite3_stmt_scanstatus
+#pragma weak sqlite3_stmt_scanstatus_v2
+#pragma weak sqlite3_stmt_scanstatus_reset
+#endif
+
+static ZxValue statement_scan(ZxRuntime *r, sqlite3_stmt *s, int request, int idx,
+                              ZxValue args) {
+#if SQLITE_VERSION_NUMBER >= 3041000 && (defined(SQLITE_ENABLE_STMT_SCANSTATUS) ||     \
+                                         (defined(__ELF__) && defined(__GNUC__)))
+#ifndef SQLITE_ENABLE_STMT_SCANSTATUS
+  if (!sqlite3_stmt_scanstatus || !sqlite3_stmt_scanstatus_v2 ||
+      !sqlite3_stmt_scanstatus_reset) {
+    zx_throw(
+        r, zx_utf8(r, "SQLite scan statistics require SQLITE_ENABLE_STMT_SCANSTATUS"));
+    return zx_void();
+  }
+#endif
+  if (request == ZSQL_SCANSTATUS_RESET) {
+    sqlite3_stmt_scanstatus_reset(s);
+    return zx_number(SQLITE_OK);
+  }
+  if (args.type != ZX_ARRAY || args.heap->length != 2 ||
+      !statement_integer(args.heap->items[0]) ||
+      !statement_integer(args.heap->items[1])) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  int op = (int)args.heap->items[0].number;
+  int flags = (int)args.heap->items[1].number;
+  if (op < SQLITE_SCANSTAT_NLOOP || op > SQLITE_SCANSTAT_NCYCLE ||
+      (flags & ~SQLITE_SCANSTAT_COMPLEX)) {
+    return zx_number(SQLITE_MISUSE);
+  }
+
+  union {
+    sqlite3_int64 count;
+    double estimate;
+    int id;
+    const char *text;
+  } result = {0};
+
+  int rc = flags ? sqlite3_stmt_scanstatus_v2(s, idx, op, flags, &result)
+                 : sqlite3_stmt_scanstatus(s, idx, op, &result);
+  if (rc) {
+    return zx_number(rc);
+  }
+  ZxValue v;
+  switch (op) {
+  case SQLITE_SCANSTAT_NAME:
+  case SQLITE_SCANSTAT_EXPLAIN:
+    v = result.text ? zx_utf8(r, result.text) : zx_void();
+    break;
+  case SQLITE_SCANSTAT_SELECTID:
+  case SQLITE_SCANSTAT_PARENTID:
+    v = zx_number(result.id);
+    break;
+  case SQLITE_SCANSTAT_EST:
+    v = zx_number(result.estimate);
+    break;
+  default:
+    v = statement_int64(r, result.count);
+    break;
+  }
+  return zx_array(r, &v, 1);
+#else
+  (void)s;
+  (void)request;
+  (void)idx;
+  (void)args;
+  zx_throw(r, zx_utf8(r, "SQLite scan statistics require SQLite 3.41+ with "
+                         "SQLITE_ENABLE_STMT_SCANSTATUS"));
+  return zx_void();
+#endif
+}
+
 static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
                               size_t count) {
   (void)self;
@@ -845,6 +923,27 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     return zx_number(sqlite3_bind_parameter_count(s));
   case ZSQL_STMT_READONLY:
     return zx_number(sqlite3_stmt_readonly(s));
+  case ZSQL_SCANSTATUS:
+  case ZSQL_SCANSTATUS_RESET:
+    return statement_scan(r, s, op, i, value);
+  case ZSQL_STMT_EXPLAIN: {
+#if SQLITE_VERSION_NUMBER >= 3043000
+    if (i < 0 || i > 2) {
+      return zx_number(SQLITE_MISUSE);
+    }
+    if (holder->owner->destination) {
+      return zx_number(SQLITE_BUSY);
+    }
+    int rc = sqlite3_stmt_explain(s, i);
+    if (!rc) {
+      statement_clear_values(holder);
+    }
+    return zx_number(rc);
+#else
+    zx_throw(r, zx_utf8(r, "sqlite3_stmt_explain requires SQLite 3.43 or newer"));
+    return zx_void();
+#endif
+  }
   case ZSQL_STMT_STATUS:
     /* SQLite indexes an internal array with the supplied counter number. */
     if (!statement_integer(value) ||

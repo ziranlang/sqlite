@@ -4,6 +4,15 @@
 #include <string.h>
 #include <stdint.h>
 #include "statement_ops.h"
+#define SQLITE_SCANSTAT_NLOOP 0
+#define SQLITE_SCANSTAT_NVISIT 1
+#define SQLITE_SCANSTAT_EST 2
+#define SQLITE_SCANSTAT_NAME 3
+#define SQLITE_SCANSTAT_EXPLAIN 4
+#define SQLITE_SCANSTAT_SELECTID 5
+#define SQLITE_SCANSTAT_PARENTID 6
+#define SQLITE_SCANSTAT_NCYCLE 7
+#define SQLITE_SCANSTAT_COMPLEX 1
 #define SQLITE_ABORT 4
 #define SQLITE_INTERRUPT 9
 #define SQLITE_TXN_NONE 0
@@ -127,6 +136,7 @@ typedef struct sqlite3_stmt {
   sqlite3 *db;
   struct sqlite3_stmt *next;
   char *sql;
+  ZsqlName *plan_strings;
   char **parameters;
   int parameter_count;
   int metadata;
@@ -376,6 +386,15 @@ static inline int sqlite3_deserialize(sqlite3 *db, const char *schema,
   return rc;
 }
 
+static inline void zsql_free_names(ZsqlName *entry) {
+  while (entry) {
+    ZsqlName *next = entry->next;
+    free(entry->text);
+    free(entry);
+    entry = next;
+  }
+}
+
 static inline void zsql_release_closed(sqlite3 *db) {
   if (db->closing && !db->first && !db->blobs) {
     if (db->deferred_image_close) {
@@ -384,12 +403,7 @@ static inline void zsql_release_closed(sqlite3 *db) {
       zsql_status(ZSQL_CLOSE_V2, db->handle, 0);
     }
     zsql_image_release(db);
-    while (db->schemas) {
-      ZsqlName *entry = db->schemas;
-      db->schemas = entry->next;
-      free(entry->text);
-      free(entry);
-    }
+    zsql_free_names(db->schemas);
     free(db->message16);
     free(db->message);
     free(db);
@@ -667,6 +681,7 @@ static inline int sqlite3_finalize(sqlite3_stmt *s) {
     free(s->parameters[j]);
   }
   free(s->parameters);
+  zsql_free_names(s->plan_strings);
   free(s->sql);
   free(s);
   return rc;
@@ -958,6 +973,84 @@ static inline sqlite3_int64 zsql_decode_int64(zx_value bytes) {
     bits = (bits << 8) | (unsigned int)zxv_as_number(zsql_item(bytes, j));
   }
   return (sqlite3_int64)bits;
+}
+
+/* A plan can change after reprepare. Keep each distinct returned string alive
+ * through finalization without accumulating copies on repeated measurements. */
+static inline const char *zsql_plan_string(sqlite3_stmt *s, zx_value value) {
+  char *text = zxv_utf8(value);
+  if (!text) {
+    return NULL;
+  }
+  for (ZsqlName *p = s->plan_strings; p; p = p->next) {
+    if (!strcmp(p->text, text)) {
+      free(text);
+      return p->text;
+    }
+  }
+  ZsqlName *entry = calloc(1, sizeof(ZsqlName));
+  if (!entry) {
+    free(text);
+    return NULL;
+  }
+  entry->text = text;
+  entry->next = s->plan_strings;
+  s->plan_strings = entry;
+  return text;
+}
+
+static inline int sqlite3_stmt_scanstatus_v2(sqlite3_stmt *s, int idx, int op,
+                                             int flags, void *out) {
+  if (!s || !out) {
+    return SQLITE_MISUSE;
+  }
+  zx_value args[] = {zxv_number(op), zxv_number(flags)};
+  zx_value reply = zsql_call(ZSQL_SCANSTATUS, s->handle, idx, zxv_array_from(args, 2));
+  if (zxv_is_number(reply)) {
+    return (int)zxv_as_number(reply);
+  }
+  zx_value v = zsql_item(reply, 0);
+  switch (op) {
+  case SQLITE_SCANSTAT_NAME:
+  case SQLITE_SCANSTAT_EXPLAIN: {
+    const char *text = NULL;
+    if (zxv_is_string(v)) {
+      text = zsql_plan_string(s, v);
+      if (!text) {
+        return SQLITE_NOMEM;
+      }
+    }
+    *(const char **)out = text;
+    break;
+  }
+  case SQLITE_SCANSTAT_SELECTID:
+  case SQLITE_SCANSTAT_PARENTID:
+    *(int *)out = (int)zxv_as_number(v);
+    break;
+  case SQLITE_SCANSTAT_EST:
+    *(double *)out = zxv_as_number(v);
+    break;
+  default:
+    *(sqlite3_int64 *)out = zsql_decode_int64(v);
+    break;
+  }
+  return SQLITE_OK;
+}
+
+static inline int sqlite3_stmt_scanstatus(sqlite3_stmt *s, int idx, int op, void *out) {
+  return sqlite3_stmt_scanstatus_v2(s, idx, op, 0, out);
+}
+
+static inline void sqlite3_stmt_scanstatus_reset(sqlite3_stmt *s) {
+  zsql_status(ZSQL_SCANSTATUS_RESET, s->handle, 0);
+}
+
+static inline int sqlite3_stmt_explain(sqlite3_stmt *s, int mode) {
+  int rc = zsql_status(ZSQL_STMT_EXPLAIN, s->handle, mode);
+  if (!rc) {
+    zsql_clear_columns(s);
+  }
+  return rc;
 }
 
 static inline sqlite3_int64 sqlite3_memory_used(void) {

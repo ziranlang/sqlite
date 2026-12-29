@@ -88,7 +88,7 @@ db.close();
 
 Run `python3 -B build-linux.py` in this module to build SQLite 3.50.4 with
 FTS3/4/5, R-Tree, Geopoly, dbstat, read-only `sqlite_dbpage` inspection,
-statement inspection, column metadata, math and session support. The build enables
+statement inspection, scan statistics, column metadata, math and session support. The build enables
 SQLite defensive mode by default to block direct page and shadow table writes.
 The recipe checks the archive digest and SQLite’s
 [published source hash](https://www.sqlite.org/releaselog/3_50_4.html), then
@@ -133,6 +133,18 @@ statement activity, execution counters, declared column types and SQL through
 the SQLite C calls. Free expanded SQL with `sqlite3_free`. Finalize every
 statement, including those still running when `sqlite3_close_v2` returns.
 Row IDs and 64-bit change counters cross ZX as eight bytes to preserve precision.
+
+With SQLite 3.43 or newer, call `sqlite3_reset` before `sqlite3_stmt_explain`
+to switch between ordinary execution (0), EXPLAIN (1) and EXPLAIN QUERY PLAN
+(2). Bindings and the original SQL survive the switch. Read column metadata
+again after changing modes.
+
+The extended Linux engine enables `SQLITE_ENABLE_STMT_SCANSTATUS`. Use
+`sqlite3_stmt_scanstatus` for loop counters and `sqlite3_stmt_scanstatus_v2`
+with `SQLITE_SCANSTAT_COMPLEX` for other plan elements such as sorts. Returned
+names and explanations belong to the statement until finalization. An invalid
+index leaves the output unchanged. `sqlite3_stmt_scanstatus_reset` clears the
+measurements. Hosts without the scan API raise a ZX error on these calls.
 
 The provider forwards `sqlite3_memory_used`, `sqlite3_memory_highwater`,
 `sqlite3_release_memory`, `sqlite3_status` and `sqlite3_status64` to the linked
@@ -219,7 +231,7 @@ recompilation and release the statement with `sqlite3_finalize`. These calls
 require `SQLITE_ENABLE_COLUMN_METADATA`. A host without it raises a ZX error.
 
 Run `python3 -B build-linux.py` to prepare the extended engine in `build/linux`
-or set `SQLITE_HOME` to a metadata-enabled build. Run `python3 tests/statement.py`
+or set `SQLITE_HOME` to a build with column metadata and scan statistics. Run `python3 tests/statement.py`
 here to exercise the same C caller against
 native SQLite and the registered ZX provider, then check permission failures,
 invalid requests and stale handles directly on the provider.

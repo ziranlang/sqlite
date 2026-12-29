@@ -14,6 +14,16 @@ static void check_values(ZxRuntime *r) {
   const char *sql = "select 11, 22 union all select 33, 44";
   ZxValue reply = request(r, ZSQL_PREPARE, db, 0, zx_byte_string(r, sql, strlen(sql)));
   ZxValue stmt = zx_get(r, reply, zx_number(1));
+  assert(request(r, ZSQL_SCANSTATUS_RESET, db, 0, empty).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_STMT_EXPLAIN, stmt, 3, empty).number == SQLITE_MISUSE);
+  assert(request(r, ZSQL_SCANSTATUS, stmt, 0, empty).number == SQLITE_MISUSE);
+  ZxValue invalid[] = {zx_number(-1), zx_number(0)};
+  assert(request(r, ZSQL_SCANSTATUS, stmt, 0, zx_array(r, invalid, 2)).number ==
+         SQLITE_MISUSE);
+  invalid[0] = zx_number(SQLITE_SCANSTAT_NVISIT);
+  invalid[1] = zx_number(2);
+  assert(request(r, ZSQL_SCANSTATUS, stmt, 0, zx_array(r, invalid, 2)).number ==
+         SQLITE_MISUSE);
   assert(request(r, ZSQL_SYSTEM_ERRNO, stmt, 0, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_MESSAGE16, stmt, 0, empty).number == SQLITE_MISUSE);
   assert(request(r, ZSQL_DB_NAME, stmt, 0, empty).number == SQLITE_MISUSE);
