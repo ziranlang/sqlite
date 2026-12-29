@@ -280,6 +280,9 @@ static void engine_resume(EngineFrame *f) {
 
 static StatementConnection *engine_connection(int64_t address) {
   StatementConnection *c = zx_userdata_data(engine_value_at(address), &c_connection);
+  if (c) {
+    c->notice = NULL;
+  }
   return c && c->db.connection && !c->destination ? c : NULL;
 }
 

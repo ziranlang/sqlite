@@ -12,6 +12,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "extension_rules.h"
+
 static void database_finalize(void *data);
 
 static const ZxClass database_class = {"SqliteDatabase", database_finalize, NULL};
@@ -61,7 +63,8 @@ static SqliteDatabase *ready_database(ZxRuntime *r, const ZxValue *args, size_t 
   }
   /* A web connection can finish opening between ready() and the first query. */
   if (!database->functions_ready) {
-    if (sql_text_register(database->connection) != SQLITE_OK) {
+    if (sql_text_register(database->connection) != SQLITE_OK ||
+        extension_rules(r, database->connection, database->load_extensions)) {
       fail(r, function, sqlite3_errmsg(database->connection));
     }
     database->functions_ready = 1;
@@ -440,7 +443,7 @@ static ZxValue sqlite_open_at(ZxRuntime *r, ZxValue self, const ZxValue *args,
   if (count < 2 || args[0].type != ZX_STRING || args[1].type != ZX_STRING) {
     fail(r, "openAt", "expected an absolute directory and a basename");
   }
-  int read_only = 0, create = 0, timeout = 0;
+  int read_only = 0, create = 0, timeout = 0, extensions = 0;
   if (count > 2 && args[2].type != ZX_VOID) {
     if (args[2].type != ZX_OBJECT) {
       fail(r, "openAt", "options must be an object");
@@ -448,7 +451,9 @@ static ZxValue sqlite_open_at(ZxRuntime *r, ZxValue self, const ZxValue *args,
     ZxValue ro = zx_get(r, args[2], zx_utf8(r, "readOnly"));
     ZxValue cr = zx_get(r, args[2], zx_utf8(r, "create"));
     ZxValue busy = zx_get(r, args[2], zx_utf8(r, "busyTimeoutMs"));
+    ZxValue load = zx_get(r, args[2], zx_utf8(r, "nativeExtensions"));
     if ((ro.type != ZX_VOID && ro.type != ZX_BOOLEAN) ||
+        (load.type != ZX_VOID && load.type != ZX_BOOLEAN) ||
         (cr.type != ZX_VOID && cr.type != ZX_BOOLEAN) ||
         (busy.type != ZX_VOID &&
          (busy.type != ZX_NUMBER || !isfinite(busy.number) || busy.number < 0 ||
@@ -460,6 +465,10 @@ static ZxValue sqlite_open_at(ZxRuntime *r, ZxValue self, const ZxValue *args,
     timeout = busy.type == ZX_NUMBER ? (int)busy.number : 0;
     if (read_only && create) {
       fail(r, "openAt", "readOnly and create cannot both be true");
+    }
+    extensions = load.type == ZX_BOOLEAN && load.number != 0;
+    if (extensions && extension_refusal(r)) {
+      fail(r, "openAt", extension_refusal(r));
     }
   }
   size_t root_length, name_length;
@@ -477,6 +486,7 @@ static ZxValue sqlite_open_at(ZxRuntime *r, ZxValue self, const ZxValue *args,
     fail(r, "openAt", "out of memory");
   }
   database->name = name;
+  database->load_extensions = extensions;
   sqlite_host_open_at(database, root, name, read_only, create, timeout);
   free(root);
   return database_object(r, database);

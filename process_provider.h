@@ -9,6 +9,9 @@ static void op_connection(int64_t *at) {
     at[0] = SQLITE_MISUSE;
   } else if (at[1] == ZSQL_CONNECTION_MUTEX) {
     at[0] = sqlite3_db_mutex(db) != NULL;
+  } else if (at[1] == ZSQL_CONNECTION_LOAD_EXTENSION) {
+    int refused = at[2] ? connection_refuse(engine_connection(at[0])) : SQLITE_OK;
+    at[0] = refused ? refused : extension_enable(db, at[2] != 0);
   } else {
 #if SQLITE_VERSION_NUMBER >= 3050000
     ENGINE_NEED(sqlite3_setlk_timeout, "sqlite3_setlk_timeout");
@@ -348,6 +351,27 @@ static void op_auto_extension(int64_t *at) {
     at[0] = sqlite3_cancel_auto_extension(entries[found]);
     engine_auto[found].guest = 0;
   }
+}
+
+/* ---- native extensions ---- */
+
+/* at: connection, file, entry point. Returns the message of a failure in at[1]. */
+static void op_load_extension(int64_t *at) {
+  StatementConnection *c = engine_connection(at[0]);
+  const char *file = engine_text(at[1]);
+  char *message = NULL;
+  int rc = c && file ? connection_refuse(c) : SQLITE_MISUSE;
+  if (rc == SQLITE_AUTH) {
+    message = sqlite3_mprintf("%s", c->notice);
+  }
+#if EXTENSION_HOST
+  if (!rc) {
+    rc = sqlite3_load_extension(c->db.connection, file, engine_text(at[2]), &message);
+  }
+#endif
+  at[0] = rc;
+  at[1] = engine_copy_text(message);
+  sqlite3_free(message);
 }
 
 /* ---- snapshots ---- */

@@ -11,6 +11,8 @@ export interface OpenOptions {
   readOnly?: boolean;
   create?: boolean;
   busyTimeoutMs?: number;
+  /** Let SQL load native extensions. The app must allow them in ziran.toml. */
+  nativeExtensions?: boolean;
 }
 
 export type SqlRow = Record<string, SqlValue>;

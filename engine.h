@@ -580,6 +580,30 @@ static inline void sqlite3_snapshot_free(sqlite3_snapshot *s) {
   }
 }
 
+/* ---- native extensions ---- */
+
+/* The app allows extensions with native_extensions = "sqlite" in the [app] table of its
+ * ziran.toml. Without it both calls fail and say so. The switch of the connection
+ * starts off, as in SQLite. */
+static inline int sqlite3_enable_load_extension(sqlite3 *db, int on) {
+  return db ? (int)zsql_connection(db, ZSQL_CONNECTION_LOAD_EXTENSION, on != 0, 0)
+            : SQLITE_MISUSE;
+}
+
+static inline int sqlite3_load_extension(sqlite3 *db, const char *file,
+                                         const char *entry, char **error) {
+  int64_t at[ZSQL_SLOTS] = {db ? ZSQL_ADDRESS(&db->handle) : 0, ZSQL_ADDRESS(file),
+                            ZSQL_ADDRESS(entry)};
+  int rc = db ? (int)zsql_engine(ZSQL_ENGINE_LOAD_EXTENSION, at) : SQLITE_MISUSE;
+  char *message = db ? ZSQL_POINTER(char *, at[1]) : NULL;
+  if (error) {
+    *error = message;
+  } else {
+    sqlite3_free(message);
+  }
+  return rc;
+}
+
 /* ---- automatic extensions ---- */
 
 struct sqlite3_api_routines;

@@ -16,6 +16,7 @@ typedef struct {
   int state;
   char error[256];
   int functions_ready;
+  int load_extensions;
   int saved_changes;
   unsigned handle;
   int imported_descriptor;

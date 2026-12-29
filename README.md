@@ -97,8 +97,62 @@ The system SQLite installation is unchanged.
 
 From the SDK root, set `export SQLITE_HOME="$PWD/modules/sqlite/build/linux"`
 before building a Linux host and running the SQLite tests. Use the same
-setting for compiling and running the host. Dynamic extension loading via SQL
-remains disabled. The pinned Android build has its own configuration.
+setting for compiling and running the host. The pinned Android build has its own
+configuration.
+
+## Native extensions
+
+SQLite can load extensions, libraries of native code with functions, collations,
+virtual tables or file systems. An app that wants this says so in its `ziran.toml`:
+
+```toml
+[app]
+native_extensions = "sqlite"
+```
+
+The `.zx` image keeps the setting. Without it nothing can load an extension, and
+`sqlite3_enable_load_extension`, `sqlite3_load_extension`,
+`SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION` and the SQL function `load_extension()` fail
+with `SQLITE_AUTH` and a message that names the setting.
+
+An extension is native code for one operating system and processor, so an app has to
+bring one for each. It runs in the process of the app with all of its rights and
+outside the memory safety of ZX: a mistake in it can crash the app or change its
+memory. Load only libraries that you trust, and never one that a user or a server
+names. Everything else in the image stays portable.
+
+SQLite's own switch still applies. It starts off for every connection, also where the
+SQLite library would start with it on.
+
+```c
+sqlite3_enable_load_extension(db, 1);
+char *error = NULL;
+if (sqlite3_load_extension(db, "/opt/app/spatial.so", NULL, &error)) {
+  puts(error);
+  sqlite3_free(error);
+}
+sqlite3_enable_load_extension(db, 0);
+```
+
+`sqlite3_enable_load_extension` allows the C function and `SELECT
+load_extension('/opt/app/spatial.so')`. `SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION` allows
+only the C function. Both take an entry point as well. SQLite finds the file, its
+suffix and its entry point as
+[its documentation](https://www.sqlite.org/loadext.html) says. In TypeScript,
+`openAt(root, name, { nativeExtensions: true })` lets SQL load extensions.
+`sqlite3_open_v2` opens a database with a file system from an extension when it gets
+its name. That code decides itself which files it opens.
+
+| Host | Native extensions |
+| --- | --- |
+| Linux, Windows | Yes |
+| Android | No. Its SQLite is built without them |
+| Web | No. A browser cannot load native code |
+
+Where a host cannot load them, the same calls fail and say that instead.
+
+`python3 -B tests/extension.py` builds small extensions and compares the C calls
+natively and on ZX. `tests/extension-windows.sh` does the same on a private Wine prefix.
 
 ## Text queries
 
@@ -265,8 +319,8 @@ leave the output untouched. Unknown codes and the pointer-based `MAINDBNAME`
 and `LOOKASIDE` operations return `SQLITE_ERROR`.
 
 ZX returns `SQLITE_AUTH` for attempts to disable defensive mode or enable
-extension loading or FTS3 tokenizer registration. The SQL authorizer still
-blocks `ATTACH` and changes to temporary storage settings.
+FTS3 tokenizer registration, and for extension loading unless the app
+[allows it](#native-extensions). The SQL authorizer still blocks `ATTACH` and changes to temporary storage settings.
 
 Run `python3 -B build-linux.py` to prepare the extended engine in `build/linux`
 or set `SQLITE_HOME` to a build with column metadata and scan statistics. Run `python3 tests/statement.py`
@@ -291,9 +345,7 @@ belong to ZX memory. Copy borrowed values before the callback returns.
 | `sqlite3_config` | Options with plain numbers and `SQLITE_CONFIG_LOG`. Options that install allocators, mutexes or page caches return `SQLITE_ERROR` |
 | `sqlite3_vfs_find` | File systems of the host show their name, limits, clock and random source. Their file methods return errors, since the provider checks and opens those files |
 
-`sqlite3_load_extension` and `sqlite3_enable_load_extension` are not declared.
-They would load native code into the host process. The Windows directory calls,
-the mutex assertions of debug builds, `sqlite3_activate_cerod` and three
+The Windows directory calls, the mutex assertions of debug builds, `sqlite3_activate_cerod` and three
 deprecated functions without any effect are also absent.
 
 A SQLite library can lack optional parts or newer functions. The provider still

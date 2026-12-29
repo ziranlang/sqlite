@@ -56,6 +56,13 @@ static int memory_uri(const char *name) {
   return memory;
 }
 
+/* Whether NAME is a file system of an extension that the app loaded. It is native code
+ * itself, so the provider leaves the file name to it. */
+static int extension_vfs(const ZxRuntime *r, const char *name) {
+  return name && strncmp(name, "unix", 4) && strncmp(name, "win32", 5) &&
+         strcmp(name, "memdb") && !extension_refusal(r);
+}
+
 static int open_file(SqliteDatabase *db, char *path, int flags) {
   char *base = strrchr(path, '/');
   int read_only = (flags & 7) == SQLITE_OPEN_READONLY;
@@ -135,6 +142,9 @@ static ZxValue connection_start(ZxRuntime *r, char *name, int wide, int flags,
                  ? !strchr(name, '%') && !strstr(name, "vfs=") && !strstr(name, "mode=")
                  : memory && (!vfs || memdb)) {
     c->memory = !vfs_is_guest(files);
+    c->readonly = access == SQLITE_OPEN_READONLY;
+    rc = sqlite3_open_v2(name, &db->connection, flags, vfs);
+  } else if (files && extension_vfs(r, vfs)) {
     c->readonly = access == SQLITE_OPEN_READONLY;
     rc = sqlite3_open_v2(name, &db->connection, flags, vfs);
   } else if (!vfs && plain) {

@@ -26,6 +26,8 @@
 #endif
 /* Added in 3.50. A packaged app can meet an older system library. */
 #pragma weak sqlite3_setlk_timeout
+#pragma weak sqlite3_load_extension
+#pragma weak sqlite3_enable_load_extension
 #pragma weak sqlite3_aggregate_count
 #pragma weak sqlite3_expired
 #pragma weak sqlite3_transfer_bindings

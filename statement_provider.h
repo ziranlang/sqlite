@@ -27,6 +27,7 @@ typedef struct {
   struct Statement *shown;
   int preupdate;
   int sessions;
+  const char *notice; /* Why the last call was refused, until the next one. */
 } StatementConnection;
 
 static struct EngineFrame *engine_finalize(void);
@@ -257,6 +258,9 @@ static int connection_rules(StatementConnection *c) {
     return SQLITE_OK;
   }
   int rc = sql_text_register(db);
+  if (!rc) {
+    rc = extension_rules(c->runtime, db, 0);
+  }
   if (!rc) {
     rc = sqlite3_exec(db, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL);
   }
@@ -707,6 +711,28 @@ static ZxValue statement_table_metadata(ZxRuntime *r, sqlite3 *conn, ZxValue nam
   return zx_array(r, result, 6);
 }
 
+/* Refuse a call that would let native code in, or return SQLITE_OK. */
+static int connection_refuse(StatementConnection *c) {
+  c->notice = extension_refusal(c->runtime);
+  return c->notice ? SQLITE_AUTH : SQLITE_OK;
+}
+
+static ZxValue statement_notice(ZxRuntime *r, const char *text, int op) {
+  if (op == ZSQL_MESSAGE) {
+    return zx_utf8(r, text);
+  }
+  if (op != ZSQL_MESSAGE16) {
+    return zx_number(SQLITE_AUTH);
+  }
+  unsigned short wide[256];
+  size_t n = 0;
+  while (text[n] && n < sizeof wide / sizeof *wide) {
+    wide[n] = (unsigned char)text[n];
+    n++;
+  }
+  return zx_numeric_array(r, ZX_TA_U8, wide, n * sizeof *wide);
+}
+
 static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
                               size_t count) {
   (void)self;
@@ -787,6 +813,15 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
   Statement *holder = zx_userdata_data(args[1], &c_statement);
   sqlite3 *conn = db ? db->connection : NULL;
   sqlite3_stmt *s = holder ? holder->stmt : NULL;
+  if (c && c->notice) {
+    if (conn && (op == ZSQL_ERROR || op == ZSQL_EXTENDED_ERRCODE ||
+                 op == ZSQL_MESSAGE || op == ZSQL_MESSAGE16)) {
+      return statement_notice(r, c->notice, op);
+    }
+    c->notice = NULL;
+  } else if (s) {
+    holder->owner->notice = NULL;
+  }
   if (op == ZSQL_TABLE_COLUMN_METADATA) {
     return statement_table_metadata(r, conn, value);
   }
@@ -951,8 +986,9 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     }
     int setting = (int)value.number;
     if ((i == SQLITE_DBCONFIG_DEFENSIVE && setting == 0) ||
-        (setting > 0 && (i == SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION ||
-                         i == SQLITE_DBCONFIG_ENABLE_FTS3_TOKENIZER))) {
+        (i == SQLITE_DBCONFIG_ENABLE_FTS3_TOKENIZER && setting > 0) ||
+        (i == SQLITE_DBCONFIG_ENABLE_LOAD_EXTENSION && setting > 0 &&
+         connection_refuse(c))) {
       return zx_number(SQLITE_AUTH);
     }
     int current = 0;

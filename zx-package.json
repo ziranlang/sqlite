@@ -24,6 +24,7 @@
       "statement_provider.h",
       "engine_ops.h",
       "engine_optional.h",
+      "extension_rules.h",
       "engine_provider.h",
       "function_provider.h",
       "vfs_provider.h",

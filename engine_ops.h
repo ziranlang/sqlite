@@ -72,7 +72,8 @@ enum { ZSQL_SLOTS = 12 };
   X(CHANGEGROUP_OUTPUT, changegroup_output)                                            \
   X(REBASER_CREATE, rebaser_create)                                                    \
   X(REBASER_CONFIGURE, rebaser_configure)                                              \
-  X(REBASER_REBASE, rebaser_rebase)
+  X(REBASER_REBASE, rebaser_rebase)                                                    \
+  X(LOAD_EXTENSION, load_extension)
 
 #define ZSQL_ENGINE_ID(name, function) ZSQL_ENGINE_##name,
 
@@ -139,7 +140,11 @@ enum {
 enum { ZSQL_PREUPDATE_COUNT, ZSQL_PREUPDATE_DEPTH, ZSQL_PREUPDATE_BLOBWRITE };
 
 /* Operations on one connection or statement that take and return integers. */
-enum { ZSQL_CONNECTION_SETLK_TIMEOUT, ZSQL_CONNECTION_MUTEX };
+enum {
+  ZSQL_CONNECTION_SETLK_TIMEOUT,
+  ZSQL_CONNECTION_MUTEX,
+  ZSQL_CONNECTION_LOAD_EXTENSION
+};
 
 enum { ZSQL_STATEMENT_NORMALIZED_SQL, ZSQL_STATEMENT_EXPIRED, ZSQL_STATEMENT_TRANSFER };
 
