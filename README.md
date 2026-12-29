@@ -211,7 +211,16 @@ the same column. Always call `sqlite3_blob_close`, even after a failed reopen,
 and check its result for implicit commit errors. The provider uses SQLite’s
 incremental I/O directly, preserving transaction and row expiration behavior.
 
-Run `python3 tests/statement.py` here to exercise the same C caller against
+`sqlite3_column_database_name`, `sqlite3_column_table_name`,
+`sqlite3_column_origin_name` and their UTF-16 variants report the underlying
+column even when a query aliases it. Expressions and invalid indices return
+NULL. Names survive stepping and reset. Read them again after automatic
+recompilation and release the statement with `sqlite3_finalize`. These calls
+require `SQLITE_ENABLE_COLUMN_METADATA`. A host without it raises a ZX error.
+
+Run `python3 -B build-linux.py` to prepare the extended engine in `build/linux`
+or set `SQLITE_HOME` to a metadata-enabled build. Run `python3 tests/statement.py`
+here to exercise the same C caller against
 native SQLite and the registered ZX provider, then check permission failures,
 invalid requests and stale handles directly on the provider.
 

@@ -6,7 +6,9 @@ import tempfile
 
 module = Path(__file__).resolve().parents[1]
 sdk = module.parents[1]
-home = Path(os.environ.get('SQLITE_HOME', Path.home() / '.local/sqlite3'))
+home = Path(os.environ.get('SQLITE_HOME', module / 'build/linux'))
+if not (home / 'lib/libsqlite3.so').is_file():
+    raise SystemExit('Build SQLite with column metadata using python3 -B build-linux.py or set SQLITE_HOME')
 flags = ['-I', home / 'include', '-L', home / 'lib', '-Wl,-rpath,' + str(home / 'lib'), '-lsqlite3']
 cc = ['cc', '-std=c99', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror']
 source = module / 'tests/statement.c'

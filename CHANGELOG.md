@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read source database, table and column names in UTF-8 and UTF-16 from SQLite queries on ZX.
+
 - Inspect SQLite engine memory usage, reset peak counters and request memory release from C99 on ZX.
 
 - Select rows for UPDATE and DELETE with ORDER BY, LIMIT and OFFSET in the extended Linux build.

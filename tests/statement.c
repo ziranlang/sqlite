@@ -401,6 +401,64 @@ static void release_text(void *p) {
   released++;
 }
 
+static void no_origin(sqlite3_stmt *s, int i) {
+  assert(!sqlite3_column_database_name(s, i));
+  assert(!sqlite3_column_table_name(s, i));
+  assert(!sqlite3_column_origin_name(s, i));
+  assert(!sqlite3_column_database_name16(s, i));
+  assert(!sqlite3_column_table_name16(s, i));
+  assert(!sqlite3_column_origin_name16(s, i));
+}
+
+static void column_origins(void) {
+  sqlite3 *db = NULL;
+  sqlite3_stmt *s = NULL;
+  assert(!sqlite3_open(":memory:", &db));
+  assert(!sqlite3_exec(
+      db,
+      "create table café(id,clé); insert into café values(1,2),(2,3);"
+      "create temp table tags(id,label); insert into tags values(1,'a'),(2,'b')",
+      NULL, NULL, NULL));
+  assert(
+      !sqlite3_prepare_v2(db,
+                          "select a.clé as renamed,b.label as renamed,a.id+1 as expr "
+                          "from café a join tags b on a.id=b.id",
+                          -1, &s, NULL));
+  assert(!strcmp(sqlite3_column_name(s, 0), "renamed"));
+  const char *schema = sqlite3_column_database_name(s, 0);
+  const char *table = sqlite3_column_table_name(s, 0);
+  const char *column = sqlite3_column_origin_name(s, 0);
+  assert(!strcmp(schema, "main") && !strcmp(table, "café") && !strcmp(column, "clé"));
+  assert(!strcmp(sqlite3_column_database_name(s, 1), "temp"));
+  assert(!strcmp(sqlite3_column_table_name(s, 1), "tags"));
+  assert(!strcmp(sqlite3_column_origin_name(s, 1), "label"));
+  no_origin(s, -1);
+  no_origin(s, 2);
+  no_origin(s, 3);
+  assert(sqlite3_step(s) == SQLITE_ROW && sqlite3_step(s) == SQLITE_ROW);
+  assert(!sqlite3_reset(s));
+  assert(!strcmp(schema, "main") && !strcmp(table, "café") && !strcmp(column, "clé"));
+  const unsigned short main16[] = {'m', 'a', 'i', 'n', 0};
+  const unsigned short cafe16[] = {'c', 'a', 'f', 0xe9, 0};
+  const unsigned short key16[] = {'c', 'l', 0xe9, 0};
+  const void *schema16 = sqlite3_column_database_name16(s, 0);
+  const void *table16 = sqlite3_column_table_name16(s, 0);
+  const void *column16 = sqlite3_column_origin_name16(s, 0);
+  assert(sqlite3_step(s) == SQLITE_ROW && !sqlite3_reset(s));
+  assert(!memcmp(schema16, main16, sizeof main16));
+  assert(!memcmp(table16, cafe16, sizeof cafe16));
+  assert(!memcmp(column16, key16, sizeof key16));
+  assert(!sqlite3_finalize(s));
+  assert(!sqlite3_prepare_v2(db, "select * from café", -1, &s, NULL));
+  assert(!strcmp(sqlite3_column_origin_name(s, 1), "clé"));
+  assert(!sqlite3_exec(db, "alter table café rename column clé to updated", NULL, NULL,
+                       NULL));
+  assert(sqlite3_step(s) == SQLITE_ROW);
+  assert(!strcmp(sqlite3_column_origin_name(s, 1), "updated"));
+  assert(!sqlite3_finalize(s));
+  assert(!sqlite3_close(db));
+}
+
 static void utf16_statements(void) {
   sqlite3 *db = NULL;
   sqlite3_stmt *s = NULL;
@@ -561,6 +619,7 @@ int main(void) {
   engine_info();
   database_status();
   result_tables();
+  column_origins();
   utf16_statements();
   online_backup();
   bound_null();

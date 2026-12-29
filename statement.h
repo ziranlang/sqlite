@@ -677,7 +677,7 @@ static inline int sqlite3_stmt_status(sqlite3_stmt *s, int op, int reset) {
       zsql_call(ZSQL_STMT_STATUS, s->handle, op, zxv_number(reset)));
 }
 
-enum { ZSQL_ROW_SLOTS = 3, ZSQL_COLUMN_SLOTS = 7 };
+enum { ZSQL_ROW_SLOTS = 3, ZSQL_COLUMN_SLOTS = 13 };
 
 /* Text and blob buffers belong to one row. Names and declared types survive
  * until finalization or automatic recompilation by sqlite3_step. */
@@ -1250,14 +1250,17 @@ static inline char *zsql_column(sqlite3_stmt *s, int i, int op) {
   if (i < 0 || i >= s->count / ZSQL_COLUMN_SLOTS) {
     return NULL;
   }
-  /* Three row representations followed by four statement metadata slots. */
-  int slot = ZSQL_COLUMN_SLOTS * i + (op == ZSQL_DECLTYPE16   ? 6
-                                      : op == ZSQL_NAME16     ? 5
-                                      : op == ZSQL_DECLTYPE   ? 4
-                                      : op == ZSQL_NAME       ? 3
-                                      : op == ZSQL_GET_TEXT16 ? 2
-                                      : op == ZSQL_GET_TEXT   ? 1
-                                                              : 0);
+  /* Keep row data first so reset can release it without invalidating metadata. */
+  int origin = op >= ZSQL_COLUMN_DATABASE_NAME && op <= ZSQL_COLUMN_ORIGIN_NAME16;
+  int offset = origin                  ? 7 + (op - ZSQL_COLUMN_DATABASE_NAME)
+               : op == ZSQL_DECLTYPE16 ? 6
+               : op == ZSQL_NAME16     ? 5
+               : op == ZSQL_DECLTYPE   ? 4
+               : op == ZSQL_NAME       ? 3
+               : op == ZSQL_GET_TEXT16 ? 2
+               : op == ZSQL_GET_TEXT   ? 1
+                                       : 0;
+  int slot = ZSQL_COLUMN_SLOTS * i + offset;
   if (s->columns[slot]) {
     return s->columns[slot];
   }
@@ -1265,12 +1268,12 @@ static inline char *zsql_column(sqlite3_stmt *s, int i, int op) {
   if (!zxv_truth(data)) {
     return NULL;
   }
-  if (op == ZSQL_NAME || op == ZSQL_DECLTYPE) {
+  if (offset >= ZSQL_ROW_SLOTS) {
     s->metadata = 1;
-    return s->columns[slot] = zxv_utf8(data);
   }
-  if (op == ZSQL_NAME16 || op == ZSQL_DECLTYPE16) {
-    s->metadata = 1;
+  if (op == ZSQL_NAME || op == ZSQL_DECLTYPE ||
+      (origin && op <= ZSQL_COLUMN_ORIGIN_NAME)) {
+    return s->columns[slot] = zxv_utf8(data);
   }
   int n = (int)zxv_length(data);
   char *p = calloc((size_t)n + 2, 1);
@@ -1283,6 +1286,30 @@ static inline char *zsql_column(sqlite3_stmt *s, int i, int op) {
   p[n] = 0;
   s->columns[slot] = p;
   return p;
+}
+
+static inline const char *sqlite3_column_database_name(sqlite3_stmt *s, int i) {
+  return zsql_column(s, i, ZSQL_COLUMN_DATABASE_NAME);
+}
+
+static inline const char *sqlite3_column_table_name(sqlite3_stmt *s, int i) {
+  return zsql_column(s, i, ZSQL_COLUMN_TABLE_NAME);
+}
+
+static inline const char *sqlite3_column_origin_name(sqlite3_stmt *s, int i) {
+  return zsql_column(s, i, ZSQL_COLUMN_ORIGIN_NAME);
+}
+
+static inline const void *sqlite3_column_database_name16(sqlite3_stmt *s, int i) {
+  return zsql_column(s, i, ZSQL_COLUMN_DATABASE_NAME16);
+}
+
+static inline const void *sqlite3_column_table_name16(sqlite3_stmt *s, int i) {
+  return zsql_column(s, i, ZSQL_COLUMN_TABLE_NAME16);
+}
+
+static inline const void *sqlite3_column_origin_name16(sqlite3_stmt *s, int i) {
+  return zsql_column(s, i, ZSQL_COLUMN_ORIGIN_NAME16);
 }
 
 static inline int sqlite3_column_bytes16(sqlite3_stmt *s, int i) {

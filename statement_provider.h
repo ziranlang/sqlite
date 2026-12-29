@@ -531,6 +531,48 @@ static ZxValue statement_utf16(ZxRuntime *r, const unsigned char *p) {
   return zx_numeric_array(r, ZX_TA_U8, p, n);
 }
 
+/* Shared Linux libraries may enable metadata without defining the option
+ * in sqlite3.h. Keep the provider linkable on hosts built without it. */
+#if defined(__ELF__) && defined(__GNUC__) && !defined(SQLITE_ENABLE_COLUMN_METADATA)
+#pragma weak sqlite3_column_database_name
+#pragma weak sqlite3_column_table_name
+#pragma weak sqlite3_column_origin_name
+#pragma weak sqlite3_column_database_name16
+#pragma weak sqlite3_column_table_name16
+#pragma weak sqlite3_column_origin_name16
+#endif
+
+static ZxValue statement_origin(ZxRuntime *r, sqlite3_stmt *s, int op, int i) {
+  if (i < 0 || i >= sqlite3_column_count(s)) {
+    return zx_void();
+  }
+#if defined(SQLITE_ENABLE_COLUMN_METADATA) || (defined(__ELF__) && defined(__GNUC__))
+  static const char *(*const utf8[])(sqlite3_stmt *, int) = {
+      sqlite3_column_database_name, sqlite3_column_table_name,
+      sqlite3_column_origin_name};
+  static const void *(*const utf16[])(sqlite3_stmt *, int) = {
+      sqlite3_column_database_name16, sqlite3_column_table_name16,
+      sqlite3_column_origin_name16};
+  if (op >= ZSQL_COLUMN_DATABASE_NAME16) {
+    int k = op - ZSQL_COLUMN_DATABASE_NAME16;
+    if (utf16[k]) {
+      return statement_utf16(r, utf16[k](s, i));
+    }
+  } else {
+    int k = op - ZSQL_COLUMN_DATABASE_NAME;
+    if (utf8[k]) {
+      const char *text = utf8[k](s, i);
+      return text ? zx_utf8(r, text) : zx_void();
+    }
+  }
+#else
+  (void)op;
+#endif
+  zx_throw(r,
+           zx_utf8(r, "SQLite column origins require SQLITE_ENABLE_COLUMN_METADATA"));
+  return zx_void();
+}
+
 static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
                               size_t count) {
   (void)self;
@@ -860,6 +902,13 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
                                              : SQLITE_MISUSE);
   case ZSQL_COUNT:
     return zx_number(sqlite3_column_count(s));
+  case ZSQL_COLUMN_DATABASE_NAME:
+  case ZSQL_COLUMN_TABLE_NAME:
+  case ZSQL_COLUMN_ORIGIN_NAME:
+  case ZSQL_COLUMN_DATABASE_NAME16:
+  case ZSQL_COLUMN_TABLE_NAME16:
+  case ZSQL_COLUMN_ORIGIN_NAME16:
+    return statement_origin(r, s, op, i);
   case ZSQL_NAME: {
     const char *name = sqlite3_column_name(s, i);
     return name ? zx_utf8(r, name) : zx_void();
