@@ -156,7 +156,8 @@ static ZxValue connection_start(ZxRuntime *r, char *name, int wide, int flags,
 #endif
   }
   engine_opening = outer;
-  *system_error = db->connection ? sqlite3_system_errno(db->connection) : 0;
+  *system_error =
+      db->connection ? sqlite3_system_errno(db->connection) : db->open_errno;
   rc = connection_prepare(c, rc);
   r->roots = roots.parent;
   return rc ? zx_number(rc) : result;

@@ -20,6 +20,7 @@ typedef struct {
   int saved_changes;
   unsigned handle;
   int imported_descriptor;
+  int open_errno; /* File checks can fail before SQLite creates a handle. */
 } SqliteDatabase;
 
 /* Opens the connection for DATABASE->name. A host that loads its image

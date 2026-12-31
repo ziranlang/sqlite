@@ -251,6 +251,11 @@ static int on_busy(void *data, int count) {
 
 static void test_files(void) {
   sqlite3 *db = NULL, *other = NULL;
+  const char *missing = place("missing.sqlite");
+  assert(sqlite3_open_v2(missing, &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_CANTOPEN);
+  assert(db && sqlite3_extended_errcode(db) == SQLITE_CANTOPEN);
+  printf("missing file errno %d\n", sqlite3_system_errno(db));
+  assert(!sqlite3_close(db));
   const char *path = place("hooks.sqlite");
   const int create = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
   Counter wal = {"w", 0, 0}, busy = {"busy", 0, 3};

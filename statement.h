@@ -1461,7 +1461,8 @@ static inline sqlite3_int64 sqlite3_last_insert_rowid(sqlite3 *db) {
 }
 
 static inline int sqlite3_extended_errcode(sqlite3 *db) {
-  return zsql_status(ZSQL_EXTENDED_ERRCODE, db->handle, 0);
+  return !db || db->error ? sqlite3_errcode(db)
+                          : zsql_status(ZSQL_EXTENDED_ERRCODE, db->handle, 0);
 }
 
 static inline int sqlite3_error_offset(sqlite3 *db) {

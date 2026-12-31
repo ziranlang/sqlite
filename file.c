@@ -13,8 +13,10 @@
    other connections' process-wide SQLite locks on that inode. */
 void sqlite_host_open_at(SqliteDatabase *database, const char *root, const char *name,
                          int read_only, int create, int busy_timeout_ms) {
+  database->open_errno = 0;
   int directory = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   if (directory < 0) {
+    database->open_errno = errno;
     sqlite_database_fail(database, "cannot open database directory");
     return;
   }
@@ -22,6 +24,7 @@ void sqlite_host_open_at(SqliteDatabase *database, const char *root, const char 
   int status = fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW);
   if ((status == 0 && !S_ISREG(info.st_mode)) ||
       (status != 0 && (errno != ENOENT || !create))) {
+    database->open_errno = status != 0 ? errno : S_ISDIR(info.st_mode) ? EISDIR : 0;
     close(directory);
     sqlite_database_fail(
         database, "database must be an existing regular file unless create is true");
@@ -31,12 +34,14 @@ void sqlite_host_open_at(SqliteDatabase *database, const char *root, const char 
      Android's /data/user/0 is, so open the directory by its real path. */
   char real[PATH_MAX], path[PATH_MAX + 256];
   if (!realpath(root, real)) {
+    database->open_errno = errno;
     close(directory);
     sqlite_database_fail(database, "cannot resolve database directory");
     return;
   }
   int size = snprintf(path, sizeof path, "%s/%s", real, name);
   if (size < 0 || (size_t)size >= sizeof path) {
+    database->open_errno = ENAMETOOLONG;
     close(directory);
     sqlite_database_fail(database, "database path is too long");
     return;
@@ -49,6 +54,7 @@ void sqlite_host_open_at(SqliteDatabase *database, const char *root, const char 
     if (made >= 0) {
       close(made);
     } else if (errno != EEXIST) {
+      database->open_errno = errno;
       close(directory);
       sqlite_database_fail(database, "cannot create database file");
       return;
