@@ -240,7 +240,8 @@ static int statement_authorize(void *ctx, int action, const char *a, const char 
   if (action == SQLITE_ATTACH || (action == SQLITE_PRAGMA && b &&
                                   (!sqlite3_stricmp(a, "temp_store_directory") ||
                                    !sqlite3_stricmp(a, "data_store_directory") ||
-                                   !sqlite3_stricmp(a, "temp_store")))) {
+                                   (!sqlite3_stricmp(a, "temp_store") &&
+                                    sqlite3_stricmp(b, "memory") && strcmp(b, "2"))))) {
     return SQLITE_DENY;
   }
   if (c && c->hooks[ZSQL_HOOK_AUTHORIZER]) {

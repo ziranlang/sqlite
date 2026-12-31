@@ -71,6 +71,12 @@ static void database_config(void) {
 #ifndef NATIVE_REFERENCE
   assert(sqlite3_exec(a, "attach ':memory:' as other", NULL, NULL, NULL) ==
          SQLITE_AUTH);
+  assert(!sqlite3_exec(a, "pragma temp_store=MeMoRy", NULL, NULL, NULL));
+  assert(!sqlite3_exec(a, "pragma temp_store=2", NULL, NULL, NULL));
+  assert(sqlite3_exec(a, "pragma temp_store=0", NULL, NULL, NULL) == SQLITE_AUTH);
+  assert(sqlite3_exec(a, "pragma temp_store=1", NULL, NULL, NULL) == SQLITE_AUTH);
+  assert(sqlite3_exec(a, "pragma temp_store_directory='/tmp'", NULL, NULL, NULL) ==
+         SQLITE_AUTH);
   assert(sqlite3_exec(a, "pragma temp_store=file", NULL, NULL, NULL) == SQLITE_AUTH);
 #endif
   assert(!sqlite3_close(a));
@@ -844,11 +850,12 @@ static void wal_checkpoints(void) {
   assert(!sqlite3_wal_checkpoint(db, NULL));
   assert(sqlite3_wal_checkpoint(db, "missing") == SQLITE_ERROR);
   int log = 11, done = 12;
-  assert(!sqlite3_wal_checkpoint_v2(db, "main", SQLITE_CHECKPOINT_PASSIVE, &log, &done));
+  assert(
+      !sqlite3_wal_checkpoint_v2(db, "main", SQLITE_CHECKPOINT_PASSIVE, &log, &done));
   assert(log == -1 && done == -1);
   log = done = 13;
-  assert(sqlite3_wal_checkpoint_v2(db, "missing", SQLITE_CHECKPOINT_FULL, &log, &done) ==
-         SQLITE_ERROR);
+  assert(sqlite3_wal_checkpoint_v2(db, "missing", SQLITE_CHECKPOINT_FULL, &log,
+                                   &done) == SQLITE_ERROR);
   assert(log == -1 && done == -1);
   assert(!sqlite3_wal_checkpoint_v2(db, NULL, SQLITE_CHECKPOINT_RESTART, NULL, NULL));
   assert(!sqlite3_wal_checkpoint_v2(db, "", SQLITE_CHECKPOINT_TRUNCATE, NULL, &done));
@@ -859,19 +866,21 @@ static void wal_checkpoints(void) {
 }
 
 static void open16_database(void) {
-  const unsigned short memory[] = {':','m','e','m','o','r','y',':',0};
-  const unsigned short swapped[] = {0xfffe,0x3a00,0x6d00,0x6500,0x6d00,
-                                    0x6f00,0x7200,0x7900,0x3a00,0};
+  const unsigned short memory[] = {':', 'm', 'e', 'm', 'o', 'r', 'y', ':', 0};
+  const unsigned short swapped[] = {0xfffe, 0x3a00, 0x6d00, 0x6500, 0x6d00,
+                                    0x6f00, 0x7200, 0x7900, 0x3a00, 0};
   sqlite3 *db = NULL;
   sqlite3_stmt *s = NULL;
   assert(!sqlite3_open16(memory, &db));
-  assert(!sqlite3_exec(db, "create table t(x); insert into t values('λ🌍')", NULL, NULL, NULL));
+  assert(!sqlite3_exec(db, "create table t(x); insert into t values('λ🌍')", NULL, NULL,
+                       NULL));
   assert(!sqlite3_prepare_v2(db, "pragma encoding", -1, &s, NULL));
   assert(sqlite3_step(s) == SQLITE_ROW);
   const char *encoding = *(const unsigned char *)memory ? "UTF-16le" : "UTF-16be";
   assert(!strcmp((const char *)sqlite3_column_text(s, 0), encoding));
   assert(!sqlite3_finalize(s));
-  assert(!sqlite3_prepare_v2(db, "select x, length(cast(x as blob)) from t", -1, &s, NULL));
+  assert(!sqlite3_prepare_v2(db, "select x, length(cast(x as blob)) from t", -1, &s,
+                             NULL));
   assert(sqlite3_step(s) == SQLITE_ROW && sqlite3_column_int(s, 1) == 6);
   assert(!strcmp((const char *)sqlite3_column_text(s, 0), "λ🌍"));
   assert(!sqlite3_finalize(s));
@@ -879,11 +888,11 @@ static void open16_database(void) {
   assert(!sqlite3_open16(swapped, &db));
   assert(!sqlite3_close(db));
 #ifndef NATIVE_REFERENCE
-  const unsigned short file[] = {'/','t','m','p','/',0x3bb,0};
+  const unsigned short file[] = {'/', 't', 'm', 'p', '/', 0x3bb, 0};
   assert(sqlite3_open16(file, &db) == SQLITE_CANTOPEN);
   assert(db && sqlite3_errcode(db) == SQLITE_CANTOPEN && sqlite3_errmsg16(db));
   assert(!sqlite3_close(db));
-  const unsigned short near_match[] = {':','m','e','m','o','r','y',0x13a,0};
+  const unsigned short near_match[] = {':', 'm', 'e', 'm', 'o', 'r', 'y', 0x13a, 0};
   assert(sqlite3_open16(near_match, &db) == SQLITE_CANTOPEN);
   assert(!sqlite3_close(db));
   assert(sqlite3_open16(NULL, &db) == SQLITE_CANTOPEN && !db);
