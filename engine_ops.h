@@ -6,6 +6,8 @@
  * Handles travel as the address of the ZX value that holds them, and text and
  * buffers as addresses. The provider checks every range and handle, and no host
  * pointer enters the image. */
+#include "../sql/rows.h"
+
 enum { ZSQL_SLOTS = 12 };
 
 #define ZSQL_ENGINE_OPERATIONS(X)                                                      \
@@ -73,7 +75,11 @@ enum { ZSQL_SLOTS = 12 };
   X(REBASER_CREATE, rebaser_create)                                                    \
   X(REBASER_CONFIGURE, rebaser_configure)                                              \
   X(REBASER_REBASE, rebaser_rebase)                                                    \
-  X(LOAD_EXTENSION, load_extension)
+  X(LOAD_EXTENSION, load_extension)                                                    \
+  X(INT64, int64)                                                                      \
+  X(COPY, copy)                                                                        \
+  X(LEND_ARGUMENT, lend_argument)                                                      \
+  X(PREPARE, prepare)
 
 #define ZSQL_ENGINE_ID(name, function) ZSQL_ENGINE_##name,
 
@@ -93,6 +99,23 @@ enum {
   ZSQL_VALUE,
   ZSQL_INVERSE
 };
+
+/* The block of a SQL function in the app's memory, which its registration passes along.
+ * The provider calls run(address of the block) with the arguments in ROW. STATE is the
+ * memory of an aggregate. The function answers with KIND, which is a ZSQL_RESULT number
+ * plus one, and VALUE, which has SIZE bytes for a text or blob. A function that runs
+ * inside itself, or comes from an older app, gets handles instead. */
+typedef struct ZsqlArguments {
+  int64_t call;
+  int64_t event;
+  int64_t context;
+  int64_t count;
+  int64_t state;
+  int64_t kind;
+  int64_t value;
+  int64_t size;
+  ZsqlRow row;
+} ZsqlArguments;
 
 /* Hooks with one owner per connection. */
 enum {
@@ -135,6 +158,17 @@ enum {
   ZSQL_RESULT_ZEROBLOB,
   ZSQL_RESULT_ZEROBLOB64,
   ZSQL_RESULT_SUBTYPE
+};
+
+enum {
+  ZSQL_INT64_COLUMN,
+  ZSQL_INT64_VALUE,
+  ZSQL_INT64_ROWID,
+  ZSQL_INT64_CHANGES,
+  ZSQL_INT64_TOTAL,
+  ZSQL_INT64_CHANGES64,
+  ZSQL_INT64_TOTAL64,
+  ZSQL_INT64_AUTOCOMMIT
 };
 
 enum { ZSQL_PREUPDATE_COUNT, ZSQL_PREUPDATE_DEPTH, ZSQL_PREUPDATE_BLOBWRITE };

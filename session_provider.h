@@ -56,7 +56,7 @@ static int stream_output(void *streams, const void *data, int size) {
 static EngineCall *call_for_now(EngineCall *call, StatementConnection *owner,
                                 int64_t guest) {
   engine_bytes(guest, 4);
-  *call = (EngineCall){(uint32_t)guest, owner, NULL};
+  *call = (EngineCall){.guest = (uint32_t)guest, .owner = owner};
   return guest ? call : NULL;
 }
 

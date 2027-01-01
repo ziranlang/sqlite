@@ -6,17 +6,21 @@ typedef struct EngineContext {
   struct EngineContext *outer;
   sqlite3_context *context;
   uint32_t id;
+  /* The arguments that the function can ask for, and those that it did ask for. */
+  sqlite3_value **values;
+  int count;
+  StatementValue *lent;
 } EngineContext;
 
 static _Thread_local EngineContext *engine_context;
 static _Thread_local uint32_t engine_context_id;
 
 static void context_enter(EngineContext *c, sqlite3_context *context) {
-  *c = (EngineContext){engine_context, context, ++engine_context_id};
+  *c = (EngineContext){engine_context, context, ++engine_context_id, NULL, 0, NULL};
   engine_context = c;
 }
 
-static sqlite3_context *context_at(int64_t id) {
+static EngineContext *context_record(int64_t id) {
   EngineContext *c = engine_context;
   while (c && c->id != id) {
     c = c->outer;
@@ -24,15 +28,81 @@ static sqlite3_context *context_at(int64_t id) {
   if (!c) {
     engine_throw("the SQLite context is no longer valid");
   }
-  return c->context;
+  return c;
+}
+
+static sqlite3_context *context_at(int64_t id) {
+  return context_record(id)->context;
+}
+
+/* at: context, number of the argument, where its handle goes */
+static void op_lend_argument(int64_t *at) {
+  EngineContext *c = context_record(at[0]);
+  int i = (int)at[1];
+  at[0] = i >= 0 && i < c->count ? engine_lend(c->values[i], &c->lent, at[2])
+                                 : SQLITE_RANGE;
 }
 
 typedef struct {
   uint32_t memory;
 } EngineAggregate;
 
+static int result_status(sqlite3_context *context, int kind, int64_t value,
+                         int64_t size);
+
+/* Run a function with its arguments in its own block. Returns 0 if that is not
+ * possible, and -1 if the function did not finish. */
+static int function_quick(EngineCall *call, int event, sqlite3_context *context,
+                          int count, sqlite3_value **values) {
+  if (!call->block || call->busy || !engine_frame ||
+      call->owner->runtime != engine_frame->runtime) {
+    return 0;
+  }
+  int64_t row = call->block + (int64_t)offsetof(ZsqlArguments, row);
+  ZsqlCell *cells = row_open(row, count);
+  if (count && !cells) {
+    return 0;
+  }
+  for (int i = 0; i < count; i++) {
+    cells = row_value(row, cells, i, values[i], 0);
+  }
+  EngineContext c;
+  context_enter(&c, context);
+  c.values = values;
+  c.count = count;
+  EngineAggregate *state =
+      event == ZSQL_SCALAR ? NULL : sqlite3_aggregate_context(context, 0);
+  ZsqlArguments *block = engine_bytes(call->block, sizeof *block);
+  block->call = call->guest;
+  block->event = event;
+  block->context = c.id;
+  block->count = count;
+  block->state = state ? state->memory : 0;
+  block->kind = 0;
+  call->busy = 1;
+  int ok = engine_run_block(call->guest, event, call->block);
+  call->busy = 0;
+  if (ok) {
+    block = engine_bytes(call->block, sizeof *block);
+    if (block->kind) {
+      result_status(context, (int)block->kind - 1, block->value, block->size);
+    }
+  }
+  engine_context = c.outer;
+  engine_reclaim(&c.lent);
+  return ok ? 1 : -1;
+}
+
 static void function_event(EngineCall *call, int event, sqlite3_context *context,
                            int count, sqlite3_value **values) {
+  int quick = function_quick(call, event, context, count, values);
+  if (quick > 0) {
+    return;
+  }
+  if (quick < 0) {
+    sqlite3_result_error(context, "the ZX function did not finish", -1);
+    return;
+  }
   StatementValue *lent = NULL;
   EngineContext c;
   int64_t at[] = {0, count, engine_values(count, values, &lent)};
@@ -84,6 +154,8 @@ static void op_create_function(int64_t *at) {
   }
   sqlite3 *db = c->db.connection;
   int64_t has = at[5];
+  call->block =
+      at[8] && engine_bytes(at[8], sizeof(ZsqlArguments)) ? (uint32_t)at[8] : 0;
 #define ENGINE_HAS(event, function) ((has >> (event)) & 1 ? (function) : NULL)
   void (*scalar)(sqlite3_context *, int, sqlite3_value **) =
       ENGINE_HAS(ZSQL_SCALAR, function_scalar);
@@ -272,6 +344,40 @@ static void op_value_pointer(int64_t *at) {
   at[0] = p ? p->value : 0;
 }
 
+/* The simple results, which can also come with the end of a call. */
+static int result_status(sqlite3_context *context, int kind, int64_t value,
+                         int64_t size) {
+  const void *data = kind == ZSQL_RESULT_TEXT || kind == ZSQL_RESULT_BLOB
+                         ? engine_bytes(value, (uint64_t)size)
+                         : NULL;
+  switch (kind) {
+  case ZSQL_RESULT_NULL:
+    sqlite3_result_null(context);
+    break;
+  case ZSQL_RESULT_INT:
+    sqlite3_result_int(context, (int)value);
+    break;
+  case ZSQL_RESULT_INT64:
+    sqlite3_result_int64(context, value);
+    break;
+  case ZSQL_RESULT_DOUBLE:
+    sqlite3_result_double(context, engine_double(value));
+    break;
+  case ZSQL_RESULT_BLOB:
+    sqlite3_result_blob(context, data, (int)size, SQLITE_TRANSIENT);
+    break;
+  case ZSQL_RESULT_TEXT:
+    sqlite3_result_text(context, data, (int)size, SQLITE_TRANSIENT);
+    break;
+  case ZSQL_RESULT_ERROR_NOMEM:
+    sqlite3_result_error_nomem(context);
+    break;
+  default:
+    return SQLITE_MISUSE;
+  }
+  return SQLITE_OK;
+}
+
 /* at: context, kind, value or address, length, encoding, type, release */
 static void op_result(int64_t *at) {
   sqlite3_context *context = context_at(at[0]);
@@ -289,26 +395,8 @@ static void op_result(int64_t *at) {
     data = engine_bytes(value, (uint64_t)size);
   }
   switch (kind) {
-  case ZSQL_RESULT_NULL:
-    sqlite3_result_null(context);
-    break;
-  case ZSQL_RESULT_INT:
-    sqlite3_result_int(context, (int)value);
-    break;
-  case ZSQL_RESULT_INT64:
-    sqlite3_result_int64(context, value);
-    break;
-  case ZSQL_RESULT_DOUBLE:
-    sqlite3_result_double(context, engine_double(value));
-    break;
-  case ZSQL_RESULT_BLOB:
-    sqlite3_result_blob(context, data, length, SQLITE_TRANSIENT);
-    break;
   case ZSQL_RESULT_BLOB64:
     sqlite3_result_blob64(context, data, (sqlite3_uint64)size, SQLITE_TRANSIENT);
-    break;
-  case ZSQL_RESULT_TEXT:
-    sqlite3_result_text(context, data, length, SQLITE_TRANSIENT);
     break;
   case ZSQL_RESULT_TEXT16:
     sqlite3_result_text16(context, data, length, SQLITE_TRANSIENT);
@@ -331,9 +419,6 @@ static void op_result(int64_t *at) {
     break;
   case ZSQL_RESULT_ERROR_TOOBIG:
     sqlite3_result_error_toobig(context);
-    break;
-  case ZSQL_RESULT_ERROR_NOMEM:
-    sqlite3_result_error_nomem(context);
     break;
   case ZSQL_RESULT_ERROR_CODE:
     sqlite3_result_error_code(context, (int)value);
@@ -367,7 +452,7 @@ static void op_result(int64_t *at) {
     sqlite3_result_subtype(context, (unsigned)value);
     break;
   default:
-    at[0] = SQLITE_MISUSE;
+    at[0] = result_status(context, kind, value, size);
   }
 }
 

@@ -371,7 +371,7 @@ static void zsql_module_run(double address) {
 static inline int zsql_create_module(sqlite3 *db, const char *name,
                                      const sqlite3_module *m, void *app,
                                      void (*destroy)(void *)) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), ZSQL_ADDRESS(name)};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), ZSQL_ADDRESS(name)};
   if (!m) {
     int rc = (int)zsql_engine(ZSQL_ENGINE_CREATE_MODULE, at);
     if (destroy) {
@@ -442,17 +442,17 @@ static inline int sqlite3_create_module_v2(sqlite3 *db, const char *name,
 }
 
 static inline int sqlite3_drop_modules(sqlite3 *db, const char **keep) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), ZSQL_ADDRESS(keep)};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), ZSQL_ADDRESS(keep)};
   return (int)zsql_engine(ZSQL_ENGINE_DROP_MODULES, at);
 }
 
 static inline int sqlite3_declare_vtab(sqlite3 *db, const char *sql) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), ZSQL_ADDRESS(sql)};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), ZSQL_ADDRESS(sql)};
   return (int)zsql_engine(ZSQL_ENGINE_DECLARE_VTAB, at);
 }
 
 static inline int sqlite3_vtab_config(sqlite3 *db, int op, ...) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), op};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), op};
   if (op == SQLITE_VTAB_CONSTRAINT_SUPPORT) {
     va_list args;
     va_start(args, op);
@@ -463,7 +463,7 @@ static inline int sqlite3_vtab_config(sqlite3 *db, int op, ...) {
 }
 
 static inline int sqlite3_vtab_on_conflict(sqlite3 *db) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle)};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db)};
   return (int)zsql_engine(ZSQL_ENGINE_VTAB_ON_CONFLICT, at);
 }
 
@@ -628,8 +628,7 @@ static inline int zsql_rtree_callback(sqlite3 *db, const char *name,
     return SQLITE_NOMEM;
   }
   c->f[0] = function;
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), ZSQL_ADDRESS(name),
-                            ZSQL_ADDRESS(c), query};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), ZSQL_ADDRESS(name), ZSQL_ADDRESS(c), query};
   return (int)zsql_engine(ZSQL_ENGINE_RTREE_CALLBACK, at);
 }
 

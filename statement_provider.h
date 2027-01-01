@@ -736,6 +736,52 @@ static ZxValue statement_notice(ZxRuntime *r, const char *text, int op) {
   return zx_numeric_array(r, ZX_TA_U8, wide, n * sizeof *wide);
 }
 
+/* Prepare one statement of a text with N bytes. */
+static int statement_prepare(ZxRuntime *r, StatementConnection *c, ZxValue owner,
+                             int op, const char *text, int n, int flags,
+                             ZxValue *handle, int64_t *used, int64_t *parameters) {
+  sqlite3 *db = c->db.connection;
+  sqlite3_stmt *stmt = NULL;
+  const char *tail = text;
+  int rc;
+  *handle = zx_void();
+  if (op == ZSQL_PREPARE16_LEGACY || op == ZSQL_PREPARE16) {
+    const void *end = text;
+    rc = op == ZSQL_PREPARE16_LEGACY
+             ? sqlite3_prepare16(db, text, n, &stmt, &end)
+             : sqlite3_prepare16_v3(db, text, n, (unsigned)flags, &stmt, &end);
+    tail = end;
+  } else if (op == ZSQL_PREPARE_LEGACY) {
+    rc = sqlite3_prepare(db, text, n, &stmt, &tail);
+  } else {
+    rc = sqlite3_prepare_v3(db, text, n, (unsigned)flags, &stmt, &tail);
+  }
+  *used = tail ? tail - text : 0;
+  *parameters = 0;
+  if (stmt) {
+    Statement *item = calloc(1, sizeof *item);
+    if (!item) {
+      sqlite3_finalize(stmt);
+      return SQLITE_NOMEM;
+    }
+    item->stmt = stmt;
+    item->owner = c;
+    *handle = zx_userdata(r, &c_statement, item, owner);
+    *parameters = sqlite3_bind_parameter_count(stmt);
+  }
+  return rc;
+}
+
+static int statement_finalize(Statement *h) {
+  if (h->borrowed) {
+    return SQLITE_MISUSE;
+  }
+  sqlite3_stmt *s = h->stmt;
+  statement_clear_values(h);
+  h->stmt = NULL;
+  return sqlite3_finalize(s);
+}
+
 static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
                               size_t count) {
   (void)self;
@@ -909,33 +955,11 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     } else if (op == ZSQL_INDEX) {
       result = zx_number(sqlite3_bind_parameter_index(s, text));
     } else {
-      const char *tail = text;
-      sqlite3_stmt *stmt = NULL;
-      int rc;
-      if (prepare16) {
-        const void *end = text;
-        rc = op == ZSQL_PREPARE16_LEGACY
-                 ? sqlite3_prepare16(conn, text, (int)n, &stmt, &end)
-                 : sqlite3_prepare16_v3(conn, text, (int)n, (unsigned)i, &stmt, &end);
-        tail = end;
-      } else if (op == ZSQL_PREPARE_LEGACY) {
-        rc = sqlite3_prepare(conn, text, (int)n, &stmt, &tail);
-      } else {
-        rc = sqlite3_prepare_v3(conn, text, (int)n, (unsigned)i, &stmt, &tail);
-      }
-      ZxValue handle = zx_void();
-      if (stmt) {
-        Statement *item = calloc(1, sizeof *item);
-        if (!item) {
-          sqlite3_finalize(stmt);
-          rc = SQLITE_NOMEM;
-        } else {
-          item->stmt = stmt;
-          item->owner = c;
-          handle = zx_userdata(r, &c_statement, item, args[1]);
-        }
-      }
-      ZxValue parts[] = {zx_number(rc), handle, zx_number(tail ? tail - text : 0)};
+      ZxValue handle;
+      int64_t tail, parameters;
+      int rc = statement_prepare(r, c, args[1], op, text, (int)n, i, &handle, &tail,
+                                 &parameters);
+      ZxValue parts[] = {zx_number(rc), handle, zx_number((double)tail)};
       result = zx_array(r, parts, 3);
     }
     free(text);
@@ -1126,12 +1150,7 @@ static ZxValue statement_call(ZxRuntime *r, ZxValue self, const ZxValue *args,
     }
     return statement_value(r, sqlite3_column_value(s, i), holder, args[1]);
   case ZSQL_FINALIZE:
-    if (holder->borrowed) {
-      return zx_number(SQLITE_MISUSE);
-    }
-    statement_clear_values(holder);
-    holder->stmt = NULL;
-    return zx_number(sqlite3_finalize(s));
+    return zx_number(statement_finalize(holder));
   case ZSQL_RESET:
     statement_clear_values(holder);
     return zx_number(sqlite3_reset(s));

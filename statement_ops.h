@@ -1,6 +1,8 @@
 #ifndef ZIRAN_SQLITE_OPS_H
 #define ZIRAN_SQLITE_OPS_H
 
+#include "../sql/rows.h"
+
 /* sqlite.statement(op, capability, index, payload). Only the provider sees
  * SQLite pointers. Variable-width data travels as owned byte strings and Uint8Arrays.
  */
@@ -138,4 +140,24 @@ enum {
   ZSQL_WAL_AUTOCHECKPOINT,
   ZSQL_DB_CONFIG
 };
+
+/* sqlite.rows(address of a ZsqlStep) does what FLAGS say, in this order: reset the
+ * statement, bind the parameters in BOUND, run it and put the next row into ROW. */
+enum {
+  ZSQL_STEP_RESET = 1,
+  ZSQL_STEP_RUN = 2,
+  ZSQL_STEP_END = 8,   /* Only finalize it. */
+  ZSQL_STEP_TEXTS = 4, /* Bring every value as text, as sqlite3_exec needs them. */
+};
+
+typedef struct ZsqlStep {
+  int64_t handle; /* The address of the handle of the statement. */
+  ZsqlRow row;
+  ZsqlRow bound;
+  int32_t flags;
+  int32_t prepared; /* How often SQLite has prepared the statement again. */
+  int32_t status;   /* What SQLite returned. */
+  int64_t changes;  /* What the connection answers after this step. */
+  int64_t rowid;
+} ZsqlStep;
 #endif

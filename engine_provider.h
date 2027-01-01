@@ -88,6 +88,8 @@ typedef struct EngineCall {
   uint32_t guest;
   StatementConnection *owner;
   struct EngineCall *next; /* Kept by the connection when SQLite has no destructor. */
+  uint32_t block;          /* The ZsqlArguments of a SQL function, and its use now. */
+  int busy;
 } EngineCall;
 
 static EngineCall *engine_call_new(StatementConnection *owner, int64_t guest) {

@@ -140,7 +140,16 @@ typedef struct ZsqlCall {
   void (*destroy)(void *);
   void (*f[5])(void);
   struct ZsqlCall *next;
+  struct ZsqlFunctionSpace *space;
 } ZsqlCall;
+
+/* What a SQL function uses again for each of its calls. */
+typedef struct ZsqlFunctionSpace {
+  ZsqlArguments block;
+  ZsqlRow result;
+  sqlite3_value **values;
+  int room;
+} ZsqlFunctionSpace;
 
 static inline ZsqlCall *zsql_registration(zx_value run, sqlite3 *db, void *app,
                                           void (*destroy)(void *)) {
@@ -157,6 +166,12 @@ static inline ZsqlCall *zsql_registration(zx_value run, sqlite3 *db, void *app,
 static inline void zsql_release(ZsqlCall *c) {
   if (c->destroy) {
     c->destroy(c->app);
+  }
+  if (c->space) {
+    zsql_row_free(&c->space->block.row);
+    zsql_row_free(&c->space->result);
+    free(c->space->values);
+    free(c->space);
   }
   free(c);
 }
@@ -198,7 +213,7 @@ static inline int zsql_open(const void *path, sqlite3 **out, int flags, const ch
   sqlite3 *outer = *zsql_opening();
   *zsql_opening() = db;
   int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(path), flags, ZSQL_ADDRESS(vfs),
-                            ZSQL_ADDRESS(&db->handle), wide};
+                            zsql_db_at(db), wide};
   db->error = (int)zsql_engine(ZSQL_ENGINE_OPEN, at);
   db->system_error = (int)at[4];
   *zsql_opening() = outer;
@@ -407,7 +422,7 @@ static inline int sqlite3_test_control(int op, ...) {
     break;
   }
   va_end(args);
-  at[1] = db ? ZSQL_ADDRESS(&db->handle) : 0;
+  at[1] = db ? zsql_db_at(db) : 0;
   return (int)zsql_engine(ZSQL_ENGINE_TEST_CONTROL, at);
 }
 
@@ -480,7 +495,7 @@ static inline int sqlite3_mutex_notheld(sqlite3_mutex *m) {
 }
 
 static inline int64_t zsql_connection(sqlite3 *db, int kind, int value, int flags) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), kind, value, flags};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), kind, value, flags};
   return zsql_engine(ZSQL_ENGINE_CONNECTION, at);
 }
 
@@ -501,7 +516,7 @@ static inline int sqlite3_setlk_timeout(sqlite3 *db, int ms, int flags) {
 }
 
 static inline int64_t zsql_statement(sqlite3_stmt *s, int kind, sqlite3_stmt *other) {
-  int64_t at[ZSQL_SLOTS] = {s ? ZSQL_ADDRESS(&s->handle) : 0, kind,
+  int64_t at[ZSQL_SLOTS] = {s ? zsql_stmt_at(s) : 0, kind,
                             other ? ZSQL_ADDRESS(&other->handle) : 0};
   return zsql_engine(ZSQL_ENGINE_STATEMENT, at);
 }
@@ -524,7 +539,7 @@ static inline int sqlite3_transfer_bindings(sqlite3_stmt *from, sqlite3_stmt *to
 
 /* The name has the layout of sqlite3_create_filename and lives with the connection. */
 static inline sqlite3_filename sqlite3_db_filename(sqlite3 *db, const char *schema) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), ZSQL_ADDRESS(schema)};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), ZSQL_ADDRESS(schema)};
   char *name = ZSQL_POINTER(char *, zsql_engine(ZSQL_ENGINE_DB_FILENAME, at));
   if (!name) {
     return NULL;
@@ -548,7 +563,7 @@ static inline sqlite3_filename sqlite3_db_filename(sqlite3 *db, const char *sche
 
 static inline int sqlite3_file_control(sqlite3 *db, const char *schema, int op,
                                        void *argument) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), ZSQL_ADDRESS(schema), op,
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), ZSQL_ADDRESS(schema), op,
                             ZSQL_ADDRESS(argument)};
   return (int)zsql_engine(ZSQL_ENGINE_FILE_CONTROL, at);
 }
@@ -571,8 +586,8 @@ static inline int sqlite3_snapshot_get(sqlite3 *db, const char *schema,
   if (!s) {
     return SQLITE_NOMEM;
   }
-  int64_t at[ZSQL_SLOTS] = {ZSQL_SNAPSHOT_GET, ZSQL_ADDRESS(&db->handle),
-                            ZSQL_ADDRESS(schema), ZSQL_ADDRESS(&s->handle)};
+  int64_t at[ZSQL_SLOTS] = {ZSQL_SNAPSHOT_GET, zsql_db_at(db), ZSQL_ADDRESS(schema),
+                            ZSQL_ADDRESS(&s->handle)};
   int rc = (int)zsql_engine(ZSQL_ENGINE_SNAPSHOT, at);
   if (rc) {
     free(s);
@@ -584,13 +599,13 @@ static inline int sqlite3_snapshot_get(sqlite3 *db, const char *schema,
 
 static inline int sqlite3_snapshot_open(sqlite3 *db, const char *schema,
                                         sqlite3_snapshot *s) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_SNAPSHOT_OPEN, ZSQL_ADDRESS(&db->handle),
-                            ZSQL_ADDRESS(schema), ZSQL_ADDRESS(&s->handle)};
+  int64_t at[ZSQL_SLOTS] = {ZSQL_SNAPSHOT_OPEN, zsql_db_at(db), ZSQL_ADDRESS(schema),
+                            ZSQL_ADDRESS(&s->handle)};
   return (int)zsql_engine(ZSQL_ENGINE_SNAPSHOT, at);
 }
 
 static inline int sqlite3_snapshot_recover(sqlite3 *db, const char *schema) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_SNAPSHOT_RECOVER, ZSQL_ADDRESS(&db->handle),
+  int64_t at[ZSQL_SLOTS] = {ZSQL_SNAPSHOT_RECOVER, zsql_db_at(db),
                             ZSQL_ADDRESS(schema)};
   return (int)zsql_engine(ZSQL_ENGINE_SNAPSHOT, at);
 }
@@ -620,7 +635,7 @@ static inline int sqlite3_enable_load_extension(sqlite3 *db, int on) {
 
 static inline int sqlite3_load_extension(sqlite3 *db, const char *file,
                                          const char *entry, char **error) {
-  int64_t at[ZSQL_SLOTS] = {db ? ZSQL_ADDRESS(&db->handle) : 0, ZSQL_ADDRESS(file),
+  int64_t at[ZSQL_SLOTS] = {db ? zsql_db_at(db) : 0, ZSQL_ADDRESS(file),
                             ZSQL_ADDRESS(entry)};
   int rc = db ? (int)zsql_engine(ZSQL_ENGINE_LOAD_EXTENSION, at) : SQLITE_MISUSE;
   char *message = db ? ZSQL_POINTER(char *, at[1]) : NULL;

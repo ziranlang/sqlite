@@ -57,6 +57,7 @@
 typedef struct sqlite3_context {
   int64_t id;
   sqlite3 *db;
+  ZsqlCall *call; /* Set while its block takes the result. */
 } sqlite3_context;
 
 typedef void (*ZsqlFunction)(sqlite3_context *, int, sqlite3_value **);
@@ -93,6 +94,56 @@ static inline void zsql_return(int count, sqlite3_value **list) {
   free(list);
 }
 
+/* Values for the cells of a call, which the next call uses again. */
+static inline sqlite3_value **zsql_arguments(ZsqlFunctionSpace *space, int count) {
+  if (!space->values || count > space->room) {
+    size_t size = (size_t)count;
+    free(space->values);
+    space->room = count;
+    space->values = calloc(size + 1, sizeof(sqlite3_value *) + sizeof(sqlite3_value));
+    if (!space->values) {
+      return NULL;
+    }
+    sqlite3_value *v = (sqlite3_value *)(space->values + size + (size & 1));
+    for (int i = 0; i < count; i++) {
+      v[i].column = i;
+      v[i].row = &space->block.row;
+      space->values[i] = v + i;
+    }
+  }
+  for (int i = 0; i < count; i++) {
+    space->values[i]->context = space->block.context;
+  }
+  return space->values;
+}
+
+static void zsql_function_quick(ZsqlCall *c) {
+  ZsqlArguments *block = &c->space->block;
+  int event = (int)block->event, count = (int)block->count;
+  sqlite3_context context = {block->context, c->db, c};
+  void (*function)(void) = c->f[event - ZSQL_EVENT];
+  if (event == ZSQL_FINAL || event == ZSQL_VALUE) {
+    ((ZsqlFinal)function)(&context);
+  } else {
+    sqlite3_value **values = zsql_arguments(c->space, count);
+    if (!values) {
+      block->kind = ZSQL_RESULT_ERROR_NOMEM + 1;
+      return;
+    }
+    ((ZsqlFunction)function)(&context, count, values);
+    for (int i = 0; i < count; i++) {
+      sqlite3_value *v = values[i];
+      if (v->lent || v->buffer || v->in) {
+        zsql_value_clear(v);
+        v->buffer = NULL;
+        v->in = NULL;
+        v->lent = v->format = 0;
+      }
+    }
+  }
+  context.call = NULL;
+}
+
 static void zsql_function_run(double address) {
   int64_t *at = ZSQL_POINTER(int64_t *, address);
   ZsqlCall *c = ZSQL_POINTER(ZsqlCall *, at[0]);
@@ -101,7 +152,11 @@ static void zsql_function_run(double address) {
     zsql_release(c);
     return;
   }
-  sqlite3_context context = {at[2], c->db};
+  if (c->space && at == &c->space->block.call) {
+    zsql_function_quick(c);
+    return;
+  }
+  sqlite3_context context = {at[2], c->db, NULL};
   void (*function)(void) = c->f[event - ZSQL_EVENT];
   if (event == ZSQL_FINAL || event == ZSQL_VALUE) {
     ((ZsqlFinal)function)(&context);
@@ -137,14 +192,16 @@ static inline int zsql_create_function(sqlite3 *db, const void *name, int count,
   for (int i = 0; i < 5; i++) {
     has |= (int64_t)(c->f[i] != NULL) << (i + ZSQL_EVENT);
   }
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle),
+  c->space = calloc(1, sizeof(ZsqlFunctionSpace));
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db),
                             ZSQL_ADDRESS(name),
                             count,
                             encoding,
                             ZSQL_ADDRESS(c),
                             has,
                             wide,
-                            window};
+                            window,
+                            ZSQL_ADDRESS(c->space)};
   return (int)zsql_engine(ZSQL_ENGINE_CREATE_FUNCTION, at);
 }
 
@@ -181,11 +238,14 @@ static inline int sqlite3_create_window_function(sqlite3 *db, const char *name,
 }
 
 static inline int sqlite3_overload_function(sqlite3 *db, const char *name, int count) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), ZSQL_ADDRESS(name), count};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), ZSQL_ADDRESS(name), count};
   return (int)zsql_engine(ZSQL_ENGINE_OVERLOAD_FUNCTION, at);
 }
 
 static inline void *sqlite3_user_data(sqlite3_context *context) {
+  if (context->call) {
+    return context->call->app;
+  }
   int64_t at[ZSQL_SLOTS] = {context->id};
   ZsqlCall *c = ZSQL_POINTER(ZsqlCall *, zsql_engine(ZSQL_ENGINE_USER_DATA, at));
   return c ? c->app : NULL;
@@ -198,8 +258,16 @@ static inline sqlite3 *sqlite3_context_db_handle(sqlite3_context *context) {
 }
 
 static inline void *sqlite3_aggregate_context(sqlite3_context *context, int size) {
+  ZsqlArguments *block = context->call ? &context->call->space->block : NULL;
+  if (block && block->state) {
+    return ZSQL_POINTER(void *, block->state);
+  }
   int64_t at[ZSQL_SLOTS] = {context->id, size};
-  return ZSQL_POINTER(void *, zsql_engine(ZSQL_ENGINE_AGGREGATE_CONTEXT, at));
+  int64_t state = zsql_engine(ZSQL_ENGINE_AGGREGATE_CONTEXT, at);
+  if (block) {
+    block->state = state;
+  }
+  return ZSQL_POINTER(void *, state);
 }
 
 static inline int sqlite3_aggregate_count(sqlite3_context *context) {
@@ -221,8 +289,47 @@ static inline void sqlite3_set_auxdata(sqlite3_context *context, int i, void *da
 
 /* ---- results ---- */
 
+/* Let the end of the call bring a simple result. Returns 0 if SQLite must get it now,
+ * after a result that waits. */
+static inline int zsql_result_waits(sqlite3_context *context, int kind, int64_t value,
+                                    int64_t size) {
+  if (!context->call) {
+    return 0;
+  }
+  ZsqlFunctionSpace *space = context->call->space;
+  ZsqlArguments *block = &space->block;
+  if (kind == ZSQL_RESULT_TEXT || kind == ZSQL_RESULT_BLOB) {
+    const char *data = ZSQL_POINTER(const char *, value);
+    if (data && size < 0 && kind == ZSQL_RESULT_TEXT) {
+      size = (int64_t)strlen(data);
+    }
+    ZsqlCell cell;
+    space->result.used = 0;
+    if (data && size >= 0 && size <= ZSQL_SHORT_TEXT &&
+        zsql_cell_put(&space->result, &cell, data, (size_t)size)) {
+      block->kind = kind + 1;
+      block->value = space->result.texts;
+      block->size = size;
+      return 1;
+    }
+  } else if (kind <= ZSQL_RESULT_DOUBLE) {
+    block->kind = kind + 1;
+    block->value = value;
+    return 1;
+  }
+  if (block->kind) {
+    int64_t at[ZSQL_SLOTS] = {context->id, block->kind - 1, block->value, block->size};
+    block->kind = 0;
+    zsql_engine(ZSQL_ENGINE_RESULT, at);
+  }
+  return 0;
+}
+
 static inline int zsql_result(sqlite3_context *context, int kind, int64_t value,
                               int64_t size) {
+  if (zsql_result_waits(context, kind, value, size)) {
+    return SQLITE_OK;
+  }
   int64_t at[ZSQL_SLOTS] = {context->id, kind, value, size};
   return (int)zsql_engine(ZSQL_ENGINE_RESULT, at);
 }
@@ -231,9 +338,11 @@ static inline int zsql_result(sqlite3_context *context, int kind, int64_t value,
 static inline void zsql_result_data(sqlite3_context *context, int kind,
                                     const void *data, int64_t size, int encoding,
                                     sqlite3_destructor_type destroy) {
-  int64_t at[ZSQL_SLOTS] = {context->id, data ? kind : ZSQL_RESULT_NULL,
-                            ZSQL_ADDRESS(data), size, encoding};
-  zsql_engine(ZSQL_ENGINE_RESULT, at);
+  kind = data ? kind : ZSQL_RESULT_NULL;
+  if (!zsql_result_waits(context, kind, ZSQL_ADDRESS(data), size)) {
+    int64_t at[ZSQL_SLOTS] = {context->id, kind, ZSQL_ADDRESS(data), size, encoding};
+    zsql_engine(ZSQL_ENGINE_RESULT, at);
+  }
   if (data && destroy && destroy != SQLITE_TRANSIENT) {
     destroy((void *)data);
   }
@@ -317,7 +426,7 @@ static inline void sqlite3_result_error_code(sqlite3_context *context, int code)
 
 static inline void sqlite3_result_value(sqlite3_context *context,
                                         sqlite3_value *value) {
-  zsql_result(context, ZSQL_RESULT_VALUE, ZSQL_ADDRESS(&value->handle), 0);
+  zsql_result(context, ZSQL_RESULT_VALUE, zsql_value_at(value), 0);
 }
 
 static inline void sqlite3_result_zeroblob(sqlite3_context *context, int n) {
@@ -335,6 +444,7 @@ static inline void sqlite3_result_subtype(sqlite3_context *context, unsigned sub
 
 static inline void sqlite3_result_pointer(sqlite3_context *context, void *pointer,
                                           const char *type, void (*destroy)(void *)) {
+  zsql_result_waits(context, ZSQL_RESULT_POINTER, 0, 0);
   int64_t at[ZSQL_SLOTS] = {context->id,
                             ZSQL_RESULT_POINTER,
                             ZSQL_ADDRESS(pointer),
@@ -347,14 +457,14 @@ static inline void sqlite3_result_pointer(sqlite3_context *context, void *pointe
 
 static inline int sqlite3_bind_pointer(sqlite3_stmt *s, int i, void *pointer,
                                        const char *type, void (*destroy)(void *)) {
-  int64_t at[ZSQL_SLOTS] = {s ? ZSQL_ADDRESS(&s->handle) : 0, i, ZSQL_ADDRESS(pointer),
+  int64_t at[ZSQL_SLOTS] = {s ? zsql_stmt_at(s) : 0, i, ZSQL_ADDRESS(pointer),
                             ZSQL_ADDRESS(type),
                             ZSQL_ADDRESS(zsql_owner(pointer, destroy))};
   return (int)zsql_engine(ZSQL_ENGINE_BIND_POINTER, at);
 }
 
 static inline void *sqlite3_value_pointer(sqlite3_value *value, const char *type) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&value->handle), ZSQL_ADDRESS(type)};
+  int64_t at[ZSQL_SLOTS] = {zsql_value_at(value), ZSQL_ADDRESS(type)};
   return ZSQL_POINTER(void *, zsql_engine(ZSQL_ENGINE_VALUE_POINTER, at));
 }
 
@@ -381,8 +491,8 @@ static inline int zsql_create_collation(sqlite3 *db, const void *name, int encod
     return SQLITE_NOMEM;
   }
   c->f[0] = (void (*)(void))compare;
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), ZSQL_ADDRESS(name), encoding,
-                            ZSQL_ADDRESS(c),           compare != NULL,    wide};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db),  ZSQL_ADDRESS(name), encoding,
+                            ZSQL_ADDRESS(c), compare != NULL,    wide};
   int rc = (int)zsql_engine(ZSQL_ENGINE_CREATE_COLLATION, at);
   if (rc) {
     /* This interface does not run the destructor when it fails. */
@@ -423,7 +533,7 @@ static inline void *zsql_hook(sqlite3 *db, int kind, zx_value run,
   if (c) {
     c->f[0] = function;
   }
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), kind, ZSQL_ADDRESS(c), extra};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), kind, ZSQL_ADDRESS(c), extra};
   int rc = (int)zsql_engine(ZSQL_ENGINE_HOOK, at);
   ZsqlCall *known = ZSQL_POINTER(ZsqlCall *, at[1]);
   void *previous = at[2] ? ZSQL_POINTER(void *, at[2]) : known ? known->app : NULL;
@@ -542,8 +652,7 @@ static inline int zsql_preupdate_value(sqlite3 *db, int column, int newer,
   if (!v) {
     return SQLITE_NOMEM;
   }
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), column, newer,
-                            ZSQL_ADDRESS(&v->handle)};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), column, newer, ZSQL_ADDRESS(&v->handle)};
   int rc = (int)zsql_engine(ZSQL_ENGINE_PREUPDATE_VALUE, at);
   if (rc) {
     free(v);
@@ -564,7 +673,7 @@ static inline int sqlite3_preupdate_new(sqlite3 *db, int column, sqlite3_value *
 }
 
 static inline int zsql_preupdate_info(sqlite3 *db, int kind) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), kind};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), kind};
   return (int)zsql_engine(ZSQL_ENGINE_PREUPDATE_INFO, at);
 }
 
@@ -793,7 +902,7 @@ static inline int sqlite3_autovacuum_pages(sqlite3 *db, ZsqlVacuum function, voi
   } else if (destroy) {
     destroy(app);
   }
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), ZSQL_ADDRESS(c)};
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), ZSQL_ADDRESS(c)};
   return (int)zsql_engine(ZSQL_ENGINE_AUTOVACUUM_PAGES, at);
 }
 #endif

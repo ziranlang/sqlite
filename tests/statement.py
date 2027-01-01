@@ -63,7 +63,7 @@ def compare(name, home=home):
 
 
 with ThreadPoolExecutor(3) as pool:
-    jobs = [pool.submit(compare, name) for name in ('functions', 'hooks', 'engine', 'vfs', 'vtab', 'session')]
+    jobs = [pool.submit(compare, name) for name in ('rows', 'functions', 'hooks', 'engine', 'vfs', 'vtab', 'session')]
     jobs.append(pool.submit(compare, 'debug', debug))
     for job in jobs:
         print(job.result())

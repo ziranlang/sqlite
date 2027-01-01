@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Run statements several times faster on ZX. Parameters go to SQLite with the next step, and a row comes back with all its columns in one call. SQL functions get their arguments the same way.
 - Use the shared SQL core for the calls between an app and the native library.
 - Set the folders of SQLite on Windows with `sqlite3_win32_set_directory`, and ask who holds a mutex with a debugging library.
 - Load native SQLite extensions from C99, SQL and TypeScript in apps that set `native_extensions = "sqlite"` in their `ziran.toml`. Without it, loading stays off, now also with system libraries that start with it on.

@@ -103,7 +103,7 @@ static inline int sqlite3session_create(sqlite3 *db, const char *schema,
   if (!s) {
     return SQLITE_NOMEM;
   }
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle), ZSQL_ADDRESS(schema),
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db), ZSQL_ADDRESS(schema),
                             ZSQL_ADDRESS(&s->handle)};
   int rc = (int)zsql_engine(ZSQL_ENGINE_SESSION_CREATE, at);
   if (rc) {
@@ -455,7 +455,7 @@ static inline int zsql_changeset_apply(sqlite3 *db, int size, void *data,
   }
   c->f[0] = (void (*)(void))filter;
   c->f[1] = (void (*)(void))conflict;
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&db->handle),
+  int64_t at[ZSQL_SLOTS] = {zsql_db_at(db),
                             size,
                             ZSQL_ADDRESS(data),
                             ZSQL_ADDRESS(streams),
@@ -525,7 +525,7 @@ static inline void sqlite3changegroup_delete(sqlite3_changegroup *g) {
 
 static inline int sqlite3changegroup_schema(sqlite3_changegroup *g, sqlite3 *db,
                                             const char *schema) {
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&g->handle), ZSQL_ADDRESS(&db->handle),
+  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&g->handle), zsql_db_at(db),
                             ZSQL_ADDRESS(schema)};
   return (int)zsql_engine(ZSQL_ENGINE_CHANGEGROUP_SCHEMA, at);
 }

@@ -495,6 +495,7 @@ static ZxValue sqlite_open_at(ZxRuntime *r, ZxValue self, const ZxValue *args,
 
 #include "statement_provider.h"
 #include "engine_provider.h"
+#include "row_provider.h"
 #include "function_provider.h"
 #include "vfs_provider.h"
 #include "open_provider.h"
@@ -509,6 +510,20 @@ static ZxValue statement_native(ZxRuntime *r, ZxValue self, const ZxValue *args,
   ZxValue result = statement_call(r, self, args, count);
   engine_leave(&f);
   return result;
+}
+
+/* sqlite.call(operation * 2^32 + index, capability, payload): the same with fewer
+ * arguments, so that the app needs no list for them. */
+static ZxValue call_native(ZxRuntime *r, ZxValue self, const ZxValue *args,
+                           size_t count) {
+  if (count != 3 || args[0].type != ZX_NUMBER ||
+      !(args[0].number >= 0 && args[0].number < 1099511627776.0)) {
+    return zx_number(SQLITE_MISUSE);
+  }
+  uint64_t packed = (uint64_t)args[0].number;
+  ZxValue list[] = {zx_number((double)(packed >> 32)), args[1],
+                    zx_number((int32_t)(uint32_t)packed), args[2]};
+  return statement_native(r, self, list, 4);
 }
 
 static ZxValue engine_native(ZxRuntime *r, ZxValue self, const ZxValue *args,
@@ -527,6 +542,8 @@ static ZxValue engine_native(ZxRuntime *r, ZxValue self, const ZxValue *args,
 void zx_sqlite_register(ZxRuntime *r, void *platform) {
   (void)platform;
   zx_register_native(r, "sqlite.statement", statement_native);
+  zx_register_native(r, "sqlite.call", call_native);
+  zx_register_native(r, "sqlite.rows", rows_native);
   zx_register_native(r, "sqlite.engine", engine_native);
   zx_register_native(r, "sqlite.open", sqlite_open);
   zx_register_native(r, "sqlite.int64", sqlite_make_int64);
