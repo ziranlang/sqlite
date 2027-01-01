@@ -1,4 +1,10 @@
-"""Build Ziran's Linux SQLite dependency under this module's build directory."""
+"""Build Ziran's Linux SQLite dependency under this module's build directory.
+
+    python3 -B build-linux.py [--debug]
+
+With --debug, the same library also checks itself and has the calls and pragmas for debugging.
+Only tests use it. It goes to build/linux-debug.
+"""
 from hashlib import sha256, sha3_256
 import os
 from pathlib import Path
@@ -10,7 +16,8 @@ from urllib.request import urlopen
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parent
-PREFIX = ROOT / 'build/linux'
+DEBUG = '--debug' in sys.argv[1:]
+PREFIX = ROOT / ('build/linux-debug' if DEBUG else 'build/linux')
 ARCHIVE = 'sqlite-src-3500400'
 URL = 'https://www.sqlite.org/2025/' + ARCHIVE + '.zip'
 DIGEST = 'b7b4dc060f36053902fb65b344bbbed592e64b2291a26ac06fe77eec097850e9'
@@ -41,7 +48,7 @@ def build():
     if sys.platform != 'linux':
         raise SystemExit('This recipe builds a native Linux dependency')
     cc = shlex.split(os.environ.get('CC', 'cc'))
-    flags = [PARSER] + ['-DSQLITE_' + option for option in OPTIONS]
+    flags = [PARSER] + ['-DSQLITE_' + option for option in OPTIONS] + ['-DSQLITE_DEBUG'] * DEBUG
     with TemporaryDirectory(prefix='sqlite-linux-') as tmp:
         work = Path(tmp)
         package = work / (ARCHIVE + '.zip')

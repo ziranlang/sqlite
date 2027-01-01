@@ -215,14 +215,3 @@ static void op_object_free(int64_t *at) {
     object_end(o);
   }
 }
-
-/* Give a buffer from SQLite to the program, which frees it with sqlite3_free. */
-static int engine_give(int rc, void *data, int64_t size, int64_t *address) {
-  *address = 0;
-  if (!rc && data && size > 0) {
-    *address = engine_copy(data, (size_t)size);
-    rc = *address ? SQLITE_OK : SQLITE_NOMEM;
-  }
-  sqlite3_free(data);
-  return rc;
-}

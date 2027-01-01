@@ -2,6 +2,17 @@
 #if defined(SQLITE_ENABLE_SESSION)
 #define SESSION_NEED() ENGINE_NEED(sqlite3session_create, "SQLITE_ENABLE_SESSION")
 
+/* Give a buffer from SQLite to the program, which frees it with sqlite3_free. */
+static int engine_give(int rc, void *data, int64_t size, int64_t *address) {
+  *address = 0;
+  if (!rc && data && size > 0) {
+    *address = engine_copy(data, (size_t)size);
+    rc = *address ? SQLITE_OK : SQLITE_NOMEM;
+  }
+  sqlite3_free(data);
+  return rc;
+}
+
 static int stream_read(void *streams, int event, void *data, int *size) {
   if (!engine_frame) {
     return SQLITE_ERROR;

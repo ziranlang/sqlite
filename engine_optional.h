@@ -42,6 +42,9 @@
 #pragma weak sqlite3_mutex_enter
 #pragma weak sqlite3_mutex_try
 #pragma weak sqlite3_mutex_leave
+/* Only in libraries for debugging. */
+#pragma weak sqlite3_mutex_held
+#pragma weak sqlite3_mutex_notheld
 #pragma weak sqlite3_normalized_sql
 #pragma weak sqlite3_unlock_notify
 #pragma weak sqlite3_preupdate_hook

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Use the shared SQL core for the calls between an app and the native library.
+- Set the folders of SQLite on Windows with `sqlite3_win32_set_directory`, and ask who holds a mutex with a debugging library.
 - Load native SQLite extensions from C99, SQL and TypeScript in apps that set `native_extensions = "sqlite"` in their `ziran.toml`. Without it, loading stays off, now also with system libraries that start with it on.
 - Start with system SQLite libraries older than 3.50, which lack `sqlite3_setlk_timeout`.
 - Write file systems, virtual tables and R*Tree queries in C99 on ZX.

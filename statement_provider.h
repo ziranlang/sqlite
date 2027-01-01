@@ -603,6 +603,7 @@ static ZxValue statement_origin(ZxRuntime *r, sqlite3_stmt *s, int op, int i) {
     }
   }
 #else
+  (void)r;
   (void)op;
 #endif
   engine_throw("SQLite column origins require SQLITE_ENABLE_COLUMN_METADATA");
@@ -674,6 +675,7 @@ static ZxValue statement_scan(ZxRuntime *r, sqlite3_stmt *s, int request, int id
   }
   return zx_array(r, &v, 1);
 #else
+  (void)r;
   (void)s;
   (void)request;
   (void)idx;

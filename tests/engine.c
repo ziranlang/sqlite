@@ -106,6 +106,13 @@ static void test_settings(void) {
   assert(sqlite3_test_control(SQLITE_TESTCTRL_ALWAYS, 5) == 5);
 }
 
+/* They exist for old programs and do nothing. */
+static void test_deprecated(void) {
+  sqlite3_thread_cleanup();
+  printf("deprecated %d %d\n", sqlite3_global_recover(),
+         sqlite3_memory_alarm(NULL, NULL, 0));
+}
+
 static void test_mutexes(void) {
   sqlite3_mutex *fast = sqlite3_mutex_alloc(SQLITE_MUTEX_FAST);
   sqlite3_mutex *again = sqlite3_mutex_alloc(SQLITE_MUTEX_RECURSIVE);
@@ -308,6 +315,7 @@ static void test_automatic(void) {
 
 int main(void) {
   test_settings();
+  test_deprecated();
   test_mutexes();
   test_statements();
   test_files();

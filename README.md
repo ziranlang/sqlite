@@ -152,7 +152,7 @@ its name. That code decides itself which files it opens.
 Where a host cannot load them, the same calls fail and say that instead.
 
 `python3 -B tests/extension.py` builds small extensions and compares the C calls
-natively and on ZX. `tests/extension-windows.sh` does the same on a private Wine prefix.
+natively and on ZX. `tests/extension-windows.sh` does the same on a private Wine prefix, also for the Windows directory calls.
 
 ## Text queries
 
@@ -345,15 +345,16 @@ belong to ZX memory. Copy borrowed values before the callback returns.
 | `sqlite3_config` | Options with plain numbers and `SQLITE_CONFIG_LOG`. Options that install allocators, mutexes or page caches return `SQLITE_ERROR` |
 | `sqlite3_vfs_find` | File systems of the host show their name, limits, clock and random source. Their file methods return errors, since the provider checks and opens those files |
 
-The Windows directory calls, the mutex assertions of debug builds, `sqlite3_activate_cerod` and three
-deprecated functions without any effect are also absent.
+`sqlite3_win32_set_directory` and its two variants work on Windows. `sqlite3_mutex_held` and
+`sqlite3_mutex_notheld` need a library that is built with `SQLITE_DEBUG`. Elsewhere, calls to them raise a
+ZX error. `sqlite3_activate_cerod` belongs to a proprietary extension and is absent.
 
 A SQLite library can lack optional parts or newer functions. The provider still
 starts, and a call to a missing one raises a ZX error that names it. Run
 `python3 -B tests/library.py` to check the provider against the library of the
 Linux distribution. `tests/statement.py` compiles `functions.c`, `hooks.c`,
-`engine.c`, `vfs.c`, `vtab.c` and `session.c` natively and for ZX, runs both and
-compares what they print.
+`engine.c`, `vfs.c`, `vtab.c`, `session.c` and `debug.c` natively and for ZX, runs both and
+compares what they print. `debug.c` uses the library of `build-linux.py --debug`.
 
 ### Filename metadata
 

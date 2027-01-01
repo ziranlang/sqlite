@@ -246,6 +246,41 @@ static inline int sqlite3_enable_shared_cache(int enable) {
   return (int)zsql_global(ZSQL_GLOBAL_SHARED_CACHE, enable);
 }
 
+/* These three are deprecated and do nothing in SQLite either. */
+static inline int sqlite3_global_recover(void) {
+  return SQLITE_OK;
+}
+
+static inline void sqlite3_thread_cleanup(void) {
+}
+
+static inline int sqlite3_memory_alarm(void (*call)(void *, sqlite3_int64, int),
+                                       void *user, sqlite3_int64 limit) {
+  (void)call, (void)user, (void)limit;
+  return SQLITE_OK;
+}
+
+/* SQLite has these only on Windows. NULL removes the directory. */
+#define SQLITE_WIN32_DATA_DIRECTORY_TYPE 1
+#define SQLITE_WIN32_TEMP_DIRECTORY_TYPE 2
+
+static inline int zsql_directory(int kind, unsigned long type, const void *path) {
+  int64_t at[ZSQL_SLOTS] = {kind, (int64_t)type, ZSQL_ADDRESS(path)};
+  return (int)zsql_engine(ZSQL_ENGINE_GLOBAL, at);
+}
+
+static inline int sqlite3_win32_set_directory8(unsigned long type, const char *path) {
+  return zsql_directory(ZSQL_GLOBAL_DIRECTORY8, type, path);
+}
+
+static inline int sqlite3_win32_set_directory16(unsigned long type, const void *path) {
+  return zsql_directory(ZSQL_GLOBAL_DIRECTORY16, type, path);
+}
+
+static inline int sqlite3_win32_set_directory(unsigned long type, void *path) {
+  return sqlite3_win32_set_directory16(type, path);
+}
+
 static inline void sqlite3_soft_heap_limit(int bytes) {
   zsql_global(ZSQL_GLOBAL_SOFT_HEAP_LIMIT, bytes);
 }
@@ -433,6 +468,15 @@ static inline void sqlite3_mutex_leave(sqlite3_mutex *m) {
   if (m) {
     zsql_mutex(ZSQL_MUTEX_LEAVE, m);
   }
+}
+
+/* For assertions. Only a SQLite library for debugging knows the answers. */
+static inline int sqlite3_mutex_held(sqlite3_mutex *m) {
+  return m ? zsql_mutex(ZSQL_MUTEX_HELD, m) : 1;
+}
+
+static inline int sqlite3_mutex_notheld(sqlite3_mutex *m) {
+  return m ? zsql_mutex(ZSQL_MUTEX_NOT_HELD, m) : 1;
 }
 
 static inline int64_t zsql_connection(sqlite3 *db, int kind, int value, int flags) {

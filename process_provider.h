@@ -63,6 +63,7 @@ static int engine_idle(void) {
   return sqlite3_memory_used() == 0;
 }
 
+/* at: kind, type of the directory, path */
 static void op_global(int64_t *at) {
   int64_t value = at[1];
   switch (at[0]) {
@@ -106,6 +107,17 @@ static void op_global(int64_t *at) {
   case ZSQL_GLOBAL_HARD_HEAP_LIMIT64:
     at[0] = sqlite3_hard_heap_limit64(value);
     break;
+  case ZSQL_GLOBAL_DIRECTORY8:
+  case ZSQL_GLOBAL_DIRECTORY16:
+#ifdef _WIN32
+    at[0] =
+        at[0] == ZSQL_GLOBAL_DIRECTORY8
+            ? sqlite3_win32_set_directory8((unsigned long)value, engine_text(at[2]))
+            : sqlite3_win32_set_directory16((unsigned long)value, engine_text16(at[2]));
+    break;
+#else
+    engine_missing("the directory calls of Windows");
+#endif
   default:
     at[0] = SQLITE_MISUSE;
   }
@@ -266,6 +278,14 @@ static void op_mutex(int64_t *at) {
     sqlite3_mutex_enter(mutex);
   } else if (op == ZSQL_MUTEX_TRY) {
     at[0] = sqlite3_mutex_try(mutex);
+  } else if (op == ZSQL_MUTEX_HELD || op == ZSQL_MUTEX_NOT_HELD) {
+#ifdef ENGINE_WEAK
+    ENGINE_NEED(sqlite3_mutex_held, "SQLITE_DEBUG");
+    at[0] = op == ZSQL_MUTEX_HELD ? sqlite3_mutex_held(mutex)
+                                  : sqlite3_mutex_notheld(mutex);
+#else
+    engine_missing("SQLITE_DEBUG");
+#endif
   } else {
     sqlite3_mutex_leave(mutex);
   }

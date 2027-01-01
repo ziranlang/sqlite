@@ -10,12 +10,18 @@ sdk = module.parents[1]
 home = Path(os.environ.get('SQLITE_HOME', module / 'build/linux'))
 if not (home / 'lib/libsqlite3.so').is_file():
     raise SystemExit('Build SQLite with column metadata and scan statistics using python3 -B build-linux.py or set SQLITE_HOME')
-flags = ['-I', home / 'include', '-L', home / 'lib', '-Wl,-rpath,' + str(home / 'lib'), '-lsqlite3']
+debug = module / 'build/linux-debug'
+if not (debug / 'lib/libsqlite3.so').is_file():
+    raise SystemExit('Build SQLite for debugging with python3 -B build-linux.py --debug')
 # The provider is built against the same SQLite.
 packages = [str(home / 'lib/pkgconfig'), *filter(None, [os.environ.get('PKG_CONFIG_PATH')])]
 os.environ.update(ZIRAN_ROOT=str(sdk), PKG_CONFIG_PATH=os.pathsep.join(packages))
 cc = ['cc', '-std=c99', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror']
 source = module / 'tests/statement.c'
+
+
+def flags(home):
+    return ['-I', home / 'include', '-L', home / 'lib', '-Wl,-rpath,' + str(home / 'lib'), '-lsqlite3']
 
 
 def run(*args):
@@ -27,22 +33,22 @@ def run(*args):
 with tempfile.TemporaryDirectory(prefix='sqlite-c-') as tmp:
     binary = Path(tmp) / 'caller'
     image = Path(tmp) / 'caller.zx'
-    run(*cc, source, '-DNATIVE_REFERENCE', *flags, '-o', binary)
+    run(*cc, source, '-DNATIVE_REFERENCE', *flags(home), '-o', binary)
     run(binary)
     run(sdk / 'build/ziran-compile', 'encode', source, '-o', image)
     run(*cc, '-I', sdk / 'src', module / 'tests/statement_host.c', module / 'posix.c',
         module / 'file.c', sdk / 'src/zx/context.c', sdk / 'build/libzx.a',
-        *flags, '-lm', '-ldl', '-lpthread', '-o', binary)
+        *flags(home), '-lm', '-ldl', '-lpthread', '-o', binary)
     run(binary, image, Path(tmp) / 'logs.sqlite')
 
 
-def compare(name):
+def compare(name, home=home):
     """Run one program natively and from a saved ZX image. Both print the same text."""
     with tempfile.TemporaryDirectory(prefix='sqlite-c-') as tmp:
         work = Path(tmp)
         source = module / 'tests' / (name + '.c')
         options = ['-DSQLITE_ENABLE_' + option for option in ('SESSION', 'PREUPDATE_HOOK', 'SNAPSHOT', 'NORMALIZE')]
-        run(*cc, source, '-DNATIVE_REFERENCE', *options, *flags, '-o', work / 'caller')
+        run(*cc, source, '-DNATIVE_REFERENCE', *options, *flags(home), '-o', work / 'caller')
         run(sdk / 'build/ziran-compile', 'build', source, '--target', 'zx', '-o', work / 'caller.zx')
         texts = []
         for command in ([work / 'caller'], [sdk / 'ziran', 'run', work / 'caller.zx']):
@@ -57,5 +63,7 @@ def compare(name):
 
 
 with ThreadPoolExecutor(3) as pool:
-    for line in pool.map(compare, ['functions', 'hooks', 'engine', 'vfs', 'vtab', 'session']):
-        print(line)
+    jobs = [pool.submit(compare, name) for name in ('functions', 'hooks', 'engine', 'vfs', 'vtab', 'session')]
+    jobs.append(pool.submit(compare, 'debug', debug))
+    for job in jobs:
+        print(job.result())
