@@ -117,20 +117,29 @@ static inline sqlite3_value **zsql_arguments(ZsqlFunctionSpace *space, int count
   return space->values;
 }
 
+/* Run one of the functions of C. The callers know the types of all their values. */
+static inline void zsql_run_function(ZsqlCall *c, int event, sqlite3_context *context,
+                                     int count, sqlite3_value **values) {
+  ((ZsqlFunction)c->f[event - ZSQL_EVENT])(context, count, values);
+}
+
+static inline void zsql_run_final(ZsqlCall *c, int event, sqlite3_context *context) {
+  ((ZsqlFinal)c->f[event - ZSQL_EVENT])(context);
+}
+
 static void zsql_function_quick(ZsqlCall *c) {
   ZsqlArguments *block = &c->space->block;
   int event = (int)block->event, count = (int)block->count;
   sqlite3_context context = {block->context, c->db, c};
-  void (*function)(void) = c->f[event - ZSQL_EVENT];
   if (event == ZSQL_FINAL || event == ZSQL_VALUE) {
-    ((ZsqlFinal)function)(&context);
+    zsql_run_final(c, event, &context);
   } else {
     sqlite3_value **values = zsql_arguments(c->space, count);
     if (!values) {
       block->kind = ZSQL_RESULT_ERROR_NOMEM + 1;
       return;
     }
-    ((ZsqlFunction)function)(&context, count, values);
+    zsql_run_function(c, event, &context, count, values);
     for (int i = 0; i < count; i++) {
       sqlite3_value *v = values[i];
       if (v->lent || v->buffer || v->in) {
@@ -157,14 +166,13 @@ static void zsql_function_run(double address) {
     return;
   }
   sqlite3_context context = {at[2], c->db, NULL};
-  void (*function)(void) = c->f[event - ZSQL_EVENT];
   if (event == ZSQL_FINAL || event == ZSQL_VALUE) {
-    ((ZsqlFinal)function)(&context);
+    zsql_run_final(c, event, &context);
     return;
   }
   sqlite3_value **values = zsql_borrow(count, at[4]);
   if (values) {
-    ((ZsqlFunction)function)(&context, count, values);
+    zsql_run_function(c, event, &context, count, values);
   }
   zsql_return(count, values);
 }

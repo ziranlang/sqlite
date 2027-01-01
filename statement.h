@@ -2008,6 +2008,27 @@ static inline const char *sqlite3_column_decltype(sqlite3_stmt *s, int i) {
   return zsql_column(s, i, ZSQL_DECLTYPE);
 }
 
+/* The texts of a row and then the names of its columns. ROW is the list of the row
+ * before, or null for the first one. */
+static inline char **zsql_row_texts(sqlite3_stmt *s, int n, char **row) {
+  if (!row) {
+    row = calloc(2 * (size_t)n, sizeof(char *));
+    if (!row) {
+      return NULL;
+    }
+    for (int i = 0; i < n; i++) {
+      row[n + i] = (char *)sqlite3_column_name(s, i);
+    }
+  }
+  for (int i = 0; i < n; i++) {
+    ZsqlCell *cell = zsql_cell(&s->step.row, i);
+    row[i] = cell && cell->has & ZSQL_HAS_TEXT
+                 ? (char *)zsql_cell_text(&s->step.row, cell)
+                 : (char *)sqlite3_column_text(s, i);
+  }
+  return row;
+}
+
 static inline int sqlite3_exec(sqlite3 *db, const char *sql,
                                int (*callback)(void *, int, char **, char **),
                                void *ctx, char **error) {
@@ -2036,21 +2057,10 @@ static inline int sqlite3_exec(sqlite3 *db, const char *sql,
     while (!stop && sqlite3_step(s) == SQLITE_ROW) {
       if (callback) {
         int n = sqlite3_data_count(s);
+        row = zsql_row_texts(s, n, row);
         if (!row) {
-          row = calloc(2 * (size_t)n, sizeof(char *));
-          if (!row) {
-            stop = SQLITE_NOMEM;
-            break;
-          }
-          for (int i = 0; i < n; i++) {
-            row[n + i] = (char *)sqlite3_column_name(s, i);
-          }
-        }
-        for (int i = 0; i < n; i++) {
-          ZsqlCell *cell = zsql_cell(&s->step.row, i);
-          row[i] = cell && cell->has & ZSQL_HAS_TEXT
-                       ? (char *)zsql_cell_text(&s->step.row, cell)
-                       : (char *)sqlite3_column_text(s, i);
+          stop = SQLITE_NOMEM;
+          break;
         }
         stop = callback(ctx, n, row, row + n) ? SQLITE_ABORT : 0;
       }
