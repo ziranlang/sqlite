@@ -5,7 +5,7 @@
   "license": "BSD-3-Clause",
   "description": "SQLite databases on Linux, Windows, Android and the web.",
   "dependencies": {
-    "ziran/sql": "ca25b1386e5c78ae96978fb79e8333908d728886",
+    "ziran/sql": "bfde7093187cc783c95e44af201fceba46374eb2",
     "ziran/text": "b4b18e681b5e3b39352627aade4daae32b15e997"
   },
   "entries": {
