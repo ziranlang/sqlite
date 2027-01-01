@@ -5,6 +5,7 @@
  * Included by ziran_sqlite.h, after the statement client. */
 #include <malloc.h>
 #include <stdarg.h>
+#include "../sql/call.h"
 #include "engine_ops.h"
 
 #define SQLITE_INTERNAL 2
@@ -125,26 +126,9 @@
 #define SQLITE_TESTCTRL_ISINIT 23
 #define SQLITE_TESTCTRL_PRNG_SEED 28
 
-#define ZSQL_ADDRESS(p) ((int64_t)(uintptr_t)(p))
-#define ZSQL_POINTER(type, slot) ((type)(uintptr_t)(slot))
-
 /* AT has ZSQL_SLOTS slots. The first one returns the result. */
 static inline int64_t zsql_engine(int op, int64_t *at) {
-  zx_value args[2] = {zxv_number(op), zxv_number((double)(uintptr_t)at)};
-  zxv_call(zxv_native("sqlite.engine"), zxv_array_from(args, 2));
-  return at[0];
-}
-
-static inline double zsql_double(int64_t bits) {
-  double value;
-  memcpy(&value, &bits, sizeof value);
-  return value;
-}
-
-static inline int64_t zsql_bits(double value) {
-  int64_t bits;
-  memcpy(&bits, &value, sizeof bits);
-  return bits;
+  return zsql_native(zxv_native("sqlite.engine"), op, at);
 }
 
 /* A registration: the ZX function that the provider calls and the C functions that

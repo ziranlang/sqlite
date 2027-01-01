@@ -1,8 +1,9 @@
+#define BRIDGE_LIBRARY "SQLite"
+#include "../sql/bridge.h"
 #include "engine_ops.h"
 #include "statement_ops.h"
 
 struct EngineCall;
-struct EngineFrame;
 struct Statement;
 struct StatementValue;
 
@@ -30,11 +31,8 @@ typedef struct {
   const char *notice; /* Why the last call was refused, until the next one. */
 } StatementConnection;
 
-static struct EngineFrame *engine_finalize(void);
-static void engine_resume(struct EngineFrame *);
 static void connection_calls_free(StatementConnection *);
 static int hook_authorize(struct EngineCall *, int action, const char *const texts[4]);
-static _Noreturn void engine_throw(const char *text);
 
 static void connection_release(StatementConnection *c) {
   if (!--c->references) {
@@ -46,12 +44,13 @@ static void connection_release(StatementConnection *c) {
 }
 
 static void connection_collect(void *data) {
-  struct EngineFrame *f = engine_finalize();
+  EngineFrame *f = engine_finalize();
   connection_release(data);
   engine_resume(f);
 }
 
-static const ZxClass c_connection = {"SQLiteConnection", connection_collect, NULL};
+static const ZxClass c_connection = {.name = "SQLiteConnection",
+                                     .finalize = connection_collect};
 
 static StatementConnection *connection_new(ZxRuntime *r) {
   StatementConnection *c = calloc(1, sizeof *c);
@@ -79,7 +78,7 @@ static int backup_finish(StatementBackup *b) {
 
 static void backup_release(void *data) {
   StatementBackup *b = data;
-  struct EngineFrame *f = engine_finalize();
+  EngineFrame *f = engine_finalize();
   if (b->backup) {
     backup_finish(b);
   }
@@ -87,7 +86,7 @@ static void backup_release(void *data) {
   engine_resume(f);
 }
 
-static const ZxClass c_backup = {"SQLiteBackup", backup_release, NULL};
+static const ZxClass c_backup = {.name = "SQLiteBackup", .finalize = backup_release};
 
 static ZxValue statement_backup_init(ZxRuntime *r, StatementConnection *dest,
                                      ZxValue payload) {
@@ -183,7 +182,7 @@ static void value_release(void *data) {
   free(data);
 }
 
-static const ZxClass c_value = {"SQLiteValue", value_release, NULL};
+static const ZxClass c_value = {.name = "SQLiteValue", .finalize = value_release};
 
 static void statement_clear_values(Statement *s) {
   while (s->values) {
@@ -215,7 +214,7 @@ static ZxValue statement_value(ZxRuntime *r, sqlite3_value *source, Statement *o
 
 static void statement_release(void *data) {
   Statement *s = data;
-  struct EngineFrame *f = engine_finalize();
+  EngineFrame *f = engine_finalize();
   statement_clear_values(s);
   if (!s->borrowed) {
     sqlite3_finalize(s->stmt);
@@ -224,7 +223,8 @@ static void statement_release(void *data) {
   engine_resume(f);
 }
 
-static const ZxClass c_statement = {"SQLiteStatement", statement_release, NULL};
+static const ZxClass c_statement = {.name = "SQLiteStatement",
+                                    .finalize = statement_release};
 
 /* SQL must not open files outside the checked host open operation. */
 static int statement_authorize(void *ctx, int action, const char *a, const char *b,
@@ -404,13 +404,13 @@ typedef struct {
 
 static void blob_release(void *data) {
   StatementBlob *item = data;
-  struct EngineFrame *f = engine_finalize();
+  EngineFrame *f = engine_finalize();
   sqlite3_blob_close(item->blob);
   free(item);
   engine_resume(f);
 }
 
-static const ZxClass c_blob = {"SQLiteBlob", blob_release, NULL};
+static const ZxClass c_blob = {.name = "SQLiteBlob", .finalize = blob_release};
 
 static ZxValue statement_blob_open(ZxRuntime *r, ZxValue parent, sqlite3 *conn,
                                    int flags, ZxValue value) {

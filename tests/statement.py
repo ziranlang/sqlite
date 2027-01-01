@@ -11,12 +11,15 @@ home = Path(os.environ.get('SQLITE_HOME', module / 'build/linux'))
 if not (home / 'lib/libsqlite3.so').is_file():
     raise SystemExit('Build SQLite with column metadata and scan statistics using python3 -B build-linux.py or set SQLITE_HOME')
 flags = ['-I', home / 'include', '-L', home / 'lib', '-Wl,-rpath,' + str(home / 'lib'), '-lsqlite3']
+# The provider is built against the same SQLite.
+packages = [str(home / 'lib/pkgconfig'), *filter(None, [os.environ.get('PKG_CONFIG_PATH')])]
+os.environ.update(ZIRAN_ROOT=str(sdk), PKG_CONFIG_PATH=os.pathsep.join(packages))
 cc = ['cc', '-std=c99', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror']
 source = module / 'tests/statement.c'
 
 
 def run(*args):
-    result = subprocess.run(args, cwd=sdk, timeout=30, env=dict(os.environ, ZIRAN_ROOT=str(sdk)))
+    result = subprocess.run(args, cwd=sdk, timeout=30)
     if result.returncode:
         raise SystemExit(result.returncode)
 
@@ -45,7 +48,7 @@ def compare(name):
         for command in ([work / 'caller'], [sdk / 'ziran', 'run', work / 'caller.zx']):
             directory = work / ('files' + str(len(texts)))
             directory.mkdir()
-            env = dict(os.environ, SQLITE_TEST_DIR=str(directory), SQLITE_HOME=str(home), ZIRAN_ROOT=str(sdk),
+            env = dict(os.environ, SQLITE_TEST_DIR=str(directory), SQLITE_HOME=str(home),
                        LD_LIBRARY_PATH=str(home / 'lib'))
             texts.append(subprocess.run(command, cwd=sdk, env=env, check=True, capture_output=True, timeout=60).stdout)
         if texts[0] != texts[1]:
