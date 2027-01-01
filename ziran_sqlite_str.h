@@ -219,8 +219,8 @@ static inline void zsql_scale(double *x, double y, double low) {
   x[1] = sum - x[0] + error;
 }
 
-static inline int zsql_digits(double value, char *digits, int *point, int rounding,
-                              int maximum) {
+static inline int zsql_printed_digits(double value, char *digits, int *point,
+                                      int rounding, int maximum) {
   double x[2] = {value, 0.0};
   int exp = 0;
   if (value == 0) {
@@ -332,7 +332,7 @@ static inline void zsql_real(sqlite3_str *s, double value, char type, int precis
     n = 1;
   } else {
     int rounding = type == 'f' ? -precision : generic ? precision : precision + 1;
-    n = zsql_digits(value, digits, &point, rounding, bang ? 26 : 16);
+    n = zsql_printed_digits(value, digits, &point, rounding, bang ? 26 : 16);
   }
   int exp = point - 1;
   int scientific = generic ? exp < -4 || exp >= precision : type != 'f';
