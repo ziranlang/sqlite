@@ -132,7 +132,12 @@ static int step_run(int64_t address, Statement *h) {
   if (bound || !(flags & ZSQL_STEP_RUN)) {
     return bound ? bound : rc;
   }
-  rc = sqlite3_step(s);
+  /* sqlite3_exec without a row callback still evaluates every expression.
+   * Return to the app after any reentry so its next step can settle binds,
+   * reset borrowed values and refresh the connection's change counters. */
+  do {
+    rc = sqlite3_step(s);
+  } while (rc == SQLITE_ROW && (flags & ZSQL_STEP_DISCARD) && !engine_frame->called);
   step = engine_bytes(address, sizeof *step);
   step->prepared = sqlite3_stmt_status(s, SQLITE_STMTSTATUS_REPREPARE, 0);
   sqlite3 *db = sqlite3_db_handle(s);

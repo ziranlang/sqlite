@@ -259,6 +259,18 @@ static void test_limits(void) {
 /* ---- mistakes ---- */
 
 static void test_errors(void) {
+  /* A discarded result can fail after several rows. Do not run the next
+   * statement, and leave the connection usable. */
+  run("CREATE TABLE after_error(x)");
+  char *error = NULL;
+  int rc = sqlite3_exec(
+      db,
+      "SELECT 1 UNION ALL SELECT 2 UNION ALL "
+      "SELECT abs(-9223372036854775808); INSERT INTO after_error VALUES(1)",
+      NULL, NULL, &error);
+  printf("discard error %d %s\n", rc, error ? error : "none");
+  sqlite3_free(error);
+  show_rows("SELECT count(*) FROM after_error", 0);
   run("CREATE TABLE u(a INTEGER UNIQUE NOT NULL, b CHECK(b < 10))");
   sqlite3_stmt *s = prepare("INSERT INTO u VALUES(?, ?)");
   static const int values[][2] = {{1, 1}, {1, 2}, {2, 20}, {3, 3}, {3, 9}, {4, 4}};
@@ -525,6 +537,7 @@ static void test_functions(void) {
   run("WITH v(i) AS (VALUES(1),(2),(3),(4)) SELECT discarded(i, i+10, i+20) FROM v");
   sqlite3_create_function(db, "look", -1, SQLITE_UTF8, NULL, look, NULL, NULL);
   sqlite3_create_function(db, "nested", 2, SQLITE_UTF8, NULL, nested, NULL, NULL);
+  run("SELECT nested(1, 'first') UNION ALL SELECT nested(2, 'second')");
   sqlite3_create_function(db, "total", 1, SQLITE_UTF8, NULL, NULL, total_step,
                           total_end);
   show_rows("SELECT look(1, 'two', 3.5, NULL, x'0102ff'), look('12abc', '7', x'3132'), "

@@ -2081,6 +2081,26 @@ static inline const char *sqlite3_column_decltype(sqlite3_stmt *s, int i) {
   return zsql_column(s, i, ZSQL_DECLTYPE);
 }
 
+/* The provider has already converted the row to strings. The common loop
+ * needs only the checked number of cells and the current text buffer. */
+static inline int zsql_exec_texts(const ZsqlRow *data, int n, char **row) {
+  if (data->count != n) {
+    return 0;
+  }
+  const ZsqlCell *cells = (const ZsqlCell *)(uintptr_t)data->cells;
+  char *texts = (char *)(uintptr_t)data->texts;
+  for (int i = 0; i < n; i++) {
+    if (cells[i].has & ZSQL_HAS_TEXT) {
+      row[i] = texts + cells[i].text;
+    } else if (cells[i].type == SQLITE_NULL) {
+      row[i] = NULL;
+    } else {
+      return i;
+    }
+  }
+  return n;
+}
+
 /* The texts of a row and then the names of its columns. ROW is the list of the row
  * before, or null for the first one. */
 static inline char **zsql_row_texts(sqlite3_stmt *s, int n, char **row) {
@@ -2093,11 +2113,8 @@ static inline char **zsql_row_texts(sqlite3_stmt *s, int n, char **row) {
       row[n + i] = (char *)sqlite3_column_name(s, i);
     }
   }
-  for (int i = 0; i < n; i++) {
-    ZsqlCell *cell = zsql_cell(&s->step.row, i);
-    row[i] = cell && cell->has & ZSQL_HAS_TEXT
-                 ? (char *)zsql_cell_text(&s->step.row, cell)
-                 : (char *)sqlite3_column_text(s, i);
+  for (int i = zsql_exec_texts(&s->step.row, n, row); i < n; i++) {
+    row[i] = (char *)sqlite3_column_text(s, i);
   }
   return row;
 }
