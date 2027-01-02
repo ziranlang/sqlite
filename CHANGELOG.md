@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Read integers from REAL and UTF-8 text columns and SQL function arguments directly on ZX.
 - Reuse named parameter positions across SQLite statement resets so repeated inserts can send their binds together.
 - Speed up SQLite callbacks and binds on ZX, process discarded rows inside SQLite and read NULLs and column counts locally.
 - Run statements several times faster on ZX. Parameters go to SQLite with the next step, and a row comes back with all its columns in one call. SQL functions get their arguments the same way.

@@ -1536,11 +1536,58 @@ static inline int sqlite3_column_bytes(sqlite3_stmt *s, int i) {
   return zsql_stmt_status(ZSQL_BYTES, s, i);
 }
 
+/* SQLite reads the signed decimal prefix, ignoring a fraction or exponent.
+ * Row text has a trailing zero, and an embedded zero also ends the prefix. */
+static inline sqlite3_int64 zsql_text_integer(const char *p) {
+  while (*p == ' ' || (*p >= '\t' && *p <= '\r')) {
+    p++;
+  }
+  int negative = *p == '-';
+  if (negative || *p == '+') {
+    p++;
+  }
+  sqlite3_int64 value = 0;
+  while (*p >= '0' && *p <= '9') {
+    int digit = *p++ - '0';
+    if (value > INT64_MAX / 10 || (value == INT64_MAX / 10 && digit > INT64_MAX % 10)) {
+      return negative ? INT64_MIN : INT64_MAX;
+    }
+    value = value * 10 + digit;
+  }
+  return negative ? -value : value;
+}
+
+/* Both column reads and SQL function arguments have the same cell format. */
+static inline int zsql_can_convert_integer(const ZsqlCell *cell) {
+  return cell && (cell->type == SQLITE_FLOAT ||
+                  (cell->type == SQLITE_TEXT && (cell->has & ZSQL_HAS_TEXT)));
+}
+
+static inline sqlite3_int64 zsql_convert_integer(const ZsqlRow *row,
+                                                 const ZsqlCell *cell) {
+  if (cell->type == SQLITE_TEXT) {
+    return zsql_text_integer(zsql_cell_text(row, cell));
+  }
+  /* Clamp before casting. The first double above INT64_MAX is exactly 2^63. */
+  double x = zsql_double(cell->value);
+  if (x >= 9223372036854775808.0) {
+    return INT64_MAX;
+  }
+  if (x <= -9223372036854775808.0) {
+    return INT64_MIN;
+  }
+  return (sqlite3_int64)x;
+}
+
 static inline sqlite3_int64 sqlite3_column_int64(sqlite3_stmt *s, int i) {
   ZsqlCell *cell = zsql_cell(&s->step.row, i);
-  return zsql_cell_is(cell, SQLITE_INTEGER)
-             ? cell->value
-             : zsql_int64(ZSQL_INT64_COLUMN, zsql_stmt_at(s), i);
+  if (zsql_cell_is(cell, SQLITE_INTEGER)) {
+    return cell->value;
+  }
+  if (zsql_can_convert_integer(cell)) {
+    return zsql_convert_integer(&s->step.row, cell);
+  }
+  return zsql_int64(ZSQL_INT64_COLUMN, zsql_stmt_at(s), i);
 }
 
 static inline int sqlite3_column_int(sqlite3_stmt *s, int i) {
@@ -1788,9 +1835,13 @@ static inline int sqlite3_value_encoding(sqlite3_value *v) {
 
 static inline sqlite3_int64 sqlite3_value_int64(sqlite3_value *v) {
   ZsqlCell *cell = zsql_argument(v);
-  return zsql_cell_is(cell, SQLITE_INTEGER)
-             ? cell->value
-             : zsql_int64(ZSQL_INT64_VALUE, zsql_value_at(v), 0);
+  if (zsql_cell_is(cell, SQLITE_INTEGER)) {
+    return cell->value;
+  }
+  if (zsql_can_convert_integer(cell)) {
+    return zsql_convert_integer(v->row, cell);
+  }
+  return zsql_int64(ZSQL_INT64_VALUE, zsql_value_at(v), 0);
 }
 
 static inline int sqlite3_value_int(sqlite3_value *v) {

@@ -554,6 +554,34 @@ static void test_functions(void) {
   sqlite3_value_free(kept);
 }
 
+static void read_integer(sqlite3_context *c, int count, sqlite3_value **values) {
+  (void)count;
+  sqlite3_result_int64(c, sqlite3_value_int64(values[0]));
+}
+
+/* Read the same values through a statement and a SQL function. Include both
+ * sides of the signed limits, fractions, embedded zeros and long digit runs. */
+static void test_integer_reads(void) {
+  sqlite3_create_function(db, "read_integer", 1, SQLITE_UTF8, NULL, read_integer, NULL,
+                          NULL);
+  sqlite3_stmt *s = prepare(
+      "WITH data(x) AS (VALUES(NULL),(0),(-0.0),(-1.99),(1.99),(1e999),(-1e999),"
+      "(9223372036854774784.0),(9223372036854775808.0),(-9223372036854775808.0),"
+      "(-9223372036854774784.0),('9223372036854775807'),('9223372036854775808'),"
+      "('-9223372036854775808'),('-9223372036854775809'),('000009223372036854775809'),"
+      "('  +123.4e5'),(' -0042xyz'),('1e8'),('0x12'),(''),('+'),('--2'),"
+      "(char(9,10,11,12,13)||'-73'),('12'||char(0)||'34'),(x'2d3432'),"
+      "(printf('%0300d',42)),('123456789012345678901234567890')) "
+      "SELECT x, read_integer(x) FROM data");
+  while (sqlite3_step(s) == SQLITE_ROW) {
+    sqlite3_int64 column = sqlite3_column_int64(s, 0);
+    int narrow = sqlite3_column_int(s, 0);
+    printf("integer %lld %d %lld %d\n", column, narrow, sqlite3_column_int64(s, 1),
+           sqlite3_column_type(s, 0));
+  }
+  sqlite3_finalize(s);
+}
+
 static void test_conversions(void) {
   for (unsigned order = 0; order < 8; order++) {
     show_rows("SELECT 42, -7.25, '12.5 and more', x'31322e35', NULL, '', x'', 1e20, "
@@ -594,6 +622,7 @@ static void test_wide(void) {
   int rows = 0;
   sqlite3_exec(db, "SELECT id, b, NULL, x'4142', d FROM t ORDER BY id", on_row, &rows,
                NULL);
+  test_integer_reads();
   test_functions();
   printf("close %d\n", sqlite3_close(db));
   db = narrow;
@@ -608,6 +637,7 @@ int main(void) {
   test_changes();
   test_connections();
   test_functions();
+  test_integer_reads();
   test_conversions();
   kept = NULL;
   test_wide();
