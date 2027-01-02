@@ -102,6 +102,7 @@ static inline sqlite3_value **zsql_arguments(ZsqlFunctionSpace *space, int count
       v[i].column = i;
       v[i].row = &space->block.row;
       v[i].context = &space->block.context;
+      v[i].cleanup = &space->cleanup;
       space->values[i] = v + i;
     }
   }
@@ -134,31 +135,23 @@ static void zsql_function_quick(ZsqlCall *c) {
       return;
     }
     zsql_run_function(c, event, context, count, values);
-    for (int i = 0; i < count; i++) {
-      sqlite3_value *v = values[i];
-      if (v->lent || v->buffer || v->in) {
-        zsql_value_clear(v);
-        v->buffer = NULL;
-        v->in = NULL;
-        v->lent = v->format = 0;
-      }
+    /* Reading an argument from its cell creates nothing to release. */
+    while (c->space->cleanup) {
+      sqlite3_value *v = c->space->cleanup;
+      c->space->cleanup = v->next;
+      zsql_value_clear(v);
+      v->next = v->in = NULL;
+      v->buffer = NULL;
+      v->lent = v->format = 0;
     }
   }
   context->call = NULL;
 }
 
-static void zsql_function_run(double address) {
-  int64_t *at = ZSQL_POINTER(int64_t *, address);
-  ZsqlCall *c = ZSQL_POINTER(ZsqlCall *, at[0]);
-  int event = (int)at[1], count = (int)at[3];
-  if (event == ZSQL_RELEASE) {
-    zsql_release(c);
-    return;
-  }
-  if (c->space && at == &c->space->block.call) {
-    zsql_function_quick(c);
-    return;
-  }
+/* Recursive calls need their own context and argument handles. Keep their
+ * stack storage out of the common callback entry. */
+static void zsql_function_handles(ZsqlCall *c, int event, int64_t *at) {
+  int count = (int)at[3];
   sqlite3_context context = {at[2], c->db, NULL};
   if (event == ZSQL_FINAL || event == ZSQL_VALUE) {
     zsql_run_final(c, event, &context);
@@ -169,6 +162,21 @@ static void zsql_function_run(double address) {
     zsql_run_function(c, event, &context, count, values);
   }
   zsql_return(count, values);
+}
+
+static void zsql_function_run(double address) {
+  int64_t *at = ZSQL_POINTER(int64_t *, address);
+  ZsqlCall *c = ZSQL_POINTER(ZsqlCall *, at[0]);
+  int event = (int)at[1];
+  if (event == ZSQL_RELEASE) {
+    zsql_release(c);
+    return;
+  }
+  if (c->space && at == &c->space->block.call) {
+    zsql_function_quick(c);
+    return;
+  }
+  zsql_function_handles(c, event, at);
 }
 
 /* at: connection, name, argument count, encoding, registration, functions by

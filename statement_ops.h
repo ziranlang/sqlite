@@ -146,8 +146,9 @@ enum {
 enum {
   ZSQL_STEP_RESET = 1,
   ZSQL_STEP_RUN = 2,
-  ZSQL_STEP_END = 8,   /* Only finalize it. */
-  ZSQL_STEP_TEXTS = 4, /* Bring every value as text, as sqlite3_exec needs them. */
+  ZSQL_STEP_DISCARD = 16, /* sqlite3_exec without a row callback. */
+  ZSQL_STEP_END = 8,      /* Only finalize it. */
+  ZSQL_STEP_TEXTS = 4,    /* Bring every value as text, as sqlite3_exec needs them. */
 };
 
 typedef struct ZsqlStep {

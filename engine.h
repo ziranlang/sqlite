@@ -156,6 +156,7 @@ typedef struct ZsqlFunctionSpace {
   sqlite3_context context;
   ZsqlRow result;
   sqlite3_value **values;
+  sqlite3_value *cleanup; /* Only arguments that acquired a native handle. */
   int room;
 } ZsqlFunctionSpace;
 

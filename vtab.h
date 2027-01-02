@@ -524,8 +524,7 @@ static inline int zsql_in_value(sqlite3_value *list, int next, sqlite3_value **o
   sqlite3_value *v = list->in;
   free(v->buffer);
   v->buffer = NULL;
-  int64_t at[ZSQL_SLOTS] = {ZSQL_ADDRESS(&list->handle), next,
-                            ZSQL_ADDRESS(&v->handle)};
+  int64_t at[ZSQL_SLOTS] = {zsql_value_at(list), next, ZSQL_ADDRESS(&v->handle)};
   int rc = (int)zsql_engine(ZSQL_ENGINE_VTAB_IN_VALUE, at);
   if (!rc) {
     *out = v;

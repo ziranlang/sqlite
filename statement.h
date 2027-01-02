@@ -185,6 +185,7 @@ typedef struct sqlite3_value {
   /* An argument of a SQL function: its cell, and the call that lends its handle. */
   const ZsqlRow *row;
   const int64_t *context;
+  struct sqlite3_value **cleanup;
   int lent;
 } sqlite3_value;
 
@@ -284,6 +285,8 @@ static inline int64_t zsql_value_at(const sqlite3_value *value) {
   if (v->row && !v->lent) {
     int64_t at[ZSQL_SLOTS] = {*v->context, v->column, ZSQL_ADDRESS(&v->handle)};
     v->lent = 1;
+    v->next = *v->cleanup;
+    *v->cleanup = v;
     zsql_native(zxv_native("sqlite.engine"), ZSQL_ENGINE_LEND_ARGUMENT, at);
   }
   return ZSQL_ADDRESS(&v->handle);
@@ -2063,6 +2066,30 @@ static inline char **zsql_row_texts(sqlite3_stmt *s, int n, char **row) {
   return row;
 }
 
+/* The loop only passes ordinary C pointers and counts. Keep the callback in
+ * its caller's frame so ZX can compile the loop with a typed call signature. */
+typedef int (*ZsqlRowCallback)(void *, int, char **, char **);
+
+static inline int zsql_exec_rows(sqlite3_stmt *s, ZsqlRowCallback *callback,
+                                 void *ctx) {
+  char **row = NULL;
+  int stop = 0;
+  s->step.flags = ZSQL_STEP_TEXTS;
+  while (sqlite3_step(s) == SQLITE_ROW) {
+    int n = sqlite3_data_count(s);
+    row = zsql_row_texts(s, n, row);
+    if (!row) {
+      return SQLITE_NOMEM;
+    }
+    if ((*callback)(ctx, n, row, row + n)) {
+      stop = SQLITE_ABORT;
+      break;
+    }
+  }
+  free(row);
+  return stop;
+}
+
 static inline int sqlite3_exec(sqlite3 *db, const char *sql,
                                int (*callback)(void *, int, char **, char **),
                                void *ctx, char **error) {
@@ -2086,20 +2113,14 @@ static inline int sqlite3_exec(sqlite3 *db, const char *sql,
     while (*sql == ' ' || (*sql >= '\t' && *sql <= '\r')) {
       sql++;
     }
-    s->step.flags = callback ? ZSQL_STEP_TEXTS : 0;
-    char **row = NULL;
-    while (!stop && sqlite3_step(s) == SQLITE_ROW) {
-      if (callback) {
-        int n = sqlite3_data_count(s);
-        row = zsql_row_texts(s, n, row);
-        if (!row) {
-          stop = SQLITE_NOMEM;
-          break;
-        }
-        stop = callback(ctx, n, row, row + n) ? SQLITE_ABORT : 0;
+    if (callback) {
+      stop = zsql_exec_rows(s, &callback, ctx);
+    } else {
+      s->step.flags = ZSQL_STEP_DISCARD;
+      while (sqlite3_step(s) == SQLITE_ROW) {
+        /* Evaluate every row, including any SQL functions with side effects. */
       }
     }
-    free(row);
     rc = sqlite3_finalize(s);
     rc = stop ? stop : rc;
   }

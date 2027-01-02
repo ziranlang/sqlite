@@ -2,14 +2,15 @@
 #include "../sql/rows.h"
 
 /* Bind the parameters that the app has set since the last call. */
-static int step_bind(int64_t address, sqlite3_stmt *s) {
-  ZsqlStep *step = engine_bytes(address, sizeof *step);
+static int step_bind(int64_t address, ZsqlStep *step, sqlite3_stmt *s) {
   int count = step->bound.count, rc = SQLITE_OK;
   step->bound.count = 0;
   step->bound.used = 0;
   for (int i = 0; i < count && !rc; i++) {
-    /* Ending an earlier pointer value can run the app, so look again each time. */
-    step = engine_bytes(address, sizeof *step);
+    /* Ending an earlier pointer value can run the app and move its memory. */
+    if (i) {
+      step = engine_bytes(address, sizeof *step);
+    }
     const ZsqlCell *cell = engine_bytes(
         step->bound.cells + (int64_t)i * (int64_t)sizeof *cell, sizeof *cell);
     switch (cell ? cell->type : 0) {
@@ -111,7 +112,7 @@ static int step_run(int64_t address, Statement *h) {
   ZsqlStep *step = engine_bytes(address, sizeof *step);
   int flags = step->flags, rc = SQLITE_OK;
   sqlite3_stmt *s = h->stmt;
-  step->flags = flags & ZSQL_STEP_TEXTS;
+  step->flags = flags & (ZSQL_STEP_TEXTS | ZSQL_STEP_DISCARD);
   step->row.count = 0;
   h->owner->notice = NULL;
   if (flags & ZSQL_STEP_END) {
@@ -126,7 +127,8 @@ static int step_run(int64_t address, Statement *h) {
   if (flags & ZSQL_STEP_RESET) {
     rc = sqlite3_reset(s);
   }
-  int bound = step_bind(address, s);
+  step = engine_bytes(address, sizeof *step);
+  int bound = step->bound.count ? step_bind(address, step, s) : SQLITE_OK;
   if (bound || !(flags & ZSQL_STEP_RUN)) {
     return bound ? bound : rc;
   }
@@ -140,7 +142,7 @@ static int step_run(int64_t address, Statement *h) {
   step->changes = sqlite3_changes(db);
 #endif
   step->rowid = sqlite3_last_insert_rowid(db);
-  if (rc == SQLITE_ROW) {
+  if (rc == SQLITE_ROW && !(flags & ZSQL_STEP_DISCARD)) {
     step_row(address, s, flags & ZSQL_STEP_TEXTS);
   }
   return rc;

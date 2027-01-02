@@ -478,7 +478,18 @@ static void total_end(sqlite3_context *c) {
   sqlite3_result_text(c, text, -1, SQLITE_TRANSIENT);
 }
 
+/* Discarded rows still evaluate their functions. Alternate which arguments
+ * borrow handles and read the same converted value twice. */
+static void discarded(sqlite3_context *c, int count, sqlite3_value **values) {
+  int i = sqlite3_value_int(values[0]) % count;
+  const unsigned char *text = sqlite3_value_text(values[i]);
+  printf("discard %d %s %s\n", i, text, sqlite3_value_text(values[i]));
+  sqlite3_result_value(c, values[count - i - 1]);
+}
+
 static void test_functions(void) {
+  sqlite3_create_function(db, "discarded", 3, SQLITE_UTF8, NULL, discarded, NULL, NULL);
+  run("WITH v(i) AS (VALUES(1),(2),(3),(4)) SELECT discarded(i, i+10, i+20) FROM v");
   sqlite3_create_function(db, "look", -1, SQLITE_UTF8, NULL, look, NULL, NULL);
   sqlite3_create_function(db, "nested", 2, SQLITE_UTF8, NULL, nested, NULL, NULL);
   sqlite3_create_function(db, "total", 1, SQLITE_UTF8, NULL, NULL, total_step,
