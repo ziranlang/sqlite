@@ -50,10 +50,15 @@ static int value_utf8(sqlite3_value *v) {
 static ZsqlCell *row_value(int64_t address, ZsqlCell *cells, int i, sqlite3_value *v,
                            int texts) {
   ZsqlCell *cell = cells + i;
-  int wanted = texts || cell->want;
+  int wanted = cell->want;
   cell->type = (unsigned char)sqlite3_value_type(v);
   cell->has = 0;
   cell->value = 0;
+  if (texts && cell->type != SQLITE_NULL) {
+    /* sqlite3_exec only exposes strings. Convert once, including UTF-16 and blobs. */
+    const void *text = sqlite3_value_text(v);
+    return row_append(address, cells, i, text, (size_t)sqlite3_value_bytes(v));
+  }
   switch (cell->type) {
   case SQLITE_NULL:
     return cells;
@@ -67,26 +72,25 @@ static ZsqlCell *row_value(int64_t address, ZsqlCell *cells, int i, sqlite3_valu
     int size = sqlite3_value_bytes(v);
     cell->size = (uint32_t)size;
     cell->has = ZSQL_HAS_SIZE;
-    if (!texts) {
-      return size && (wanted || size <= ROW_SMALL)
-                 ? row_text(address, i, sqlite3_value_blob(v), (size_t)size)
-                 : cells;
-    }
-    break;
+    return size && (wanted || size <= ROW_SMALL)
+               ? row_append(address, cells, i, sqlite3_value_blob(v), (size_t)size)
+               : cells;
   }
   default:
-    if (!texts && !value_utf8(v)) {
+    if (!value_utf8(v)) {
       return cells;
     }
-    wanted = wanted || sqlite3_value_bytes(v) <= ROW_SMALL;
     cell->size = (uint32_t)sqlite3_value_bytes(v);
     cell->has = ZSQL_HAS_SIZE;
+    return wanted || cell->size <= ROW_SMALL
+               ? row_append(address, cells, i, sqlite3_value_text(v), cell->size)
+               : cells;
   }
   if (!wanted) {
     return cells;
   }
   const void *text = sqlite3_value_text(v);
-  return row_text(address, i, text, (size_t)sqlite3_value_bytes(v));
+  return row_append(address, cells, i, text, (size_t)sqlite3_value_bytes(v));
 }
 
 static void step_row(int64_t address, sqlite3_stmt *s, int texts) {

@@ -53,13 +53,6 @@
 #define SQLITE_COPY 0
 #define SQLITE_RECURSIVE 33
 
-/* Valid during one callback. The provider refuses its number afterwards. */
-typedef struct sqlite3_context {
-  int64_t id;
-  sqlite3 *db;
-  ZsqlCall *call; /* Set while its block takes the result. */
-} sqlite3_context;
-
 typedef void (*ZsqlFunction)(sqlite3_context *, int, sqlite3_value **);
 typedef void (*ZsqlFinal)(sqlite3_context *);
 
@@ -108,11 +101,9 @@ static inline sqlite3_value **zsql_arguments(ZsqlFunctionSpace *space, int count
     for (int i = 0; i < count; i++) {
       v[i].column = i;
       v[i].row = &space->block.row;
+      v[i].context = &space->block.context;
       space->values[i] = v + i;
     }
-  }
-  for (int i = 0; i < count; i++) {
-    space->values[i]->context = space->block.context;
   }
   return space->values;
 }
@@ -130,16 +121,19 @@ static inline void zsql_run_final(ZsqlCall *c, int event, sqlite3_context *conte
 static void zsql_function_quick(ZsqlCall *c) {
   ZsqlArguments *block = &c->space->block;
   int event = (int)block->event, count = (int)block->count;
-  sqlite3_context context = {block->context, c->db, c};
+  sqlite3_context *context = &c->space->context;
+  context->id = block->context;
+  context->call = c;
   if (event == ZSQL_FINAL || event == ZSQL_VALUE) {
-    zsql_run_final(c, event, &context);
+    zsql_run_final(c, event, context);
   } else {
     sqlite3_value **values = zsql_arguments(c->space, count);
     if (!values) {
+      context->call = NULL;
       block->kind = ZSQL_RESULT_ERROR_NOMEM + 1;
       return;
     }
-    zsql_run_function(c, event, &context, count, values);
+    zsql_run_function(c, event, context, count, values);
     for (int i = 0; i < count; i++) {
       sqlite3_value *v = values[i];
       if (v->lent || v->buffer || v->in) {
@@ -150,7 +144,7 @@ static void zsql_function_quick(ZsqlCall *c) {
       }
     }
   }
-  context.call = NULL;
+  context->call = NULL;
 }
 
 static void zsql_function_run(double address) {
@@ -201,6 +195,9 @@ static inline int zsql_create_function(sqlite3 *db, const void *name, int count,
     has |= (int64_t)(c->f[i] != NULL) << (i + ZSQL_EVENT);
   }
   c->space = calloc(1, sizeof(ZsqlFunctionSpace));
+  if (c->space) {
+    c->space->context.db = db;
+  }
   int64_t at[ZSQL_SLOTS] = {zsql_db_at(db),
                             ZSQL_ADDRESS(name),
                             count,
@@ -356,20 +353,32 @@ static inline void zsql_result_data(sqlite3_context *context, int kind,
   }
 }
 
+/* Scalar results need no text buffer or operation slots in the usual call. */
+static inline void zsql_result_number(sqlite3_context *context, int kind,
+                                      int64_t value) {
+  if (context->call) {
+    ZsqlArguments *block = &context->call->space->block;
+    block->kind = kind + 1;
+    block->value = value;
+    return;
+  }
+  zsql_result(context, kind, value, 0);
+}
+
 static inline void sqlite3_result_null(sqlite3_context *context) {
-  zsql_result(context, ZSQL_RESULT_NULL, 0, 0);
+  zsql_result_number(context, ZSQL_RESULT_NULL, 0);
 }
 
 static inline void sqlite3_result_int(sqlite3_context *context, int value) {
-  zsql_result(context, ZSQL_RESULT_INT, value, 0);
+  zsql_result_number(context, ZSQL_RESULT_INT, value);
 }
 
 static inline void sqlite3_result_int64(sqlite3_context *context, sqlite3_int64 value) {
-  zsql_result(context, ZSQL_RESULT_INT64, value, 0);
+  zsql_result_number(context, ZSQL_RESULT_INT64, value);
 }
 
 static inline void sqlite3_result_double(sqlite3_context *context, double value) {
-  zsql_result(context, ZSQL_RESULT_DOUBLE, zsql_bits(value), 0);
+  zsql_result_number(context, ZSQL_RESULT_DOUBLE, zsql_bits(value));
 }
 
 static inline void sqlite3_result_blob(sqlite3_context *context, const void *data,

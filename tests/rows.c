@@ -534,6 +534,9 @@ static void test_wide(void) {
   }
   sqlite3_finalize(s);
   show_rows("SELECT a, b, d, a || b FROM t", 3);
+  int rows = 0;
+  sqlite3_exec(db, "SELECT id, b, NULL, x'4142', d FROM t ORDER BY id", on_row, &rows,
+               NULL);
   test_functions();
   printf("close %d\n", sqlite3_close(db));
   db = narrow;

@@ -143,9 +143,17 @@ typedef struct ZsqlCall {
   struct ZsqlFunctionSpace *space;
 } ZsqlCall;
 
+/* Valid during one callback. The provider refuses its number afterwards. */
+typedef struct sqlite3_context {
+  int64_t id;
+  sqlite3 *db;
+  ZsqlCall *call; /* Set while its block takes the result. */
+} sqlite3_context;
+
 /* What a SQL function uses again for each of its calls. */
 typedef struct ZsqlFunctionSpace {
   ZsqlArguments block;
+  sqlite3_context context;
   ZsqlRow result;
   sqlite3_value **values;
   int room;
