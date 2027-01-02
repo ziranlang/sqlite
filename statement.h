@@ -1076,8 +1076,45 @@ static inline int sqlite3_clear_bindings(sqlite3_stmt *s) {
   return zsql_stmt_status(ZSQL_CLEAR, s, 0);
 }
 
+/* The names and positions belong to the SQL text, so reset and automatic
+ * reprepare leave them intact. Share the statement's name table in both
+ * directions. Limit reverse scans to statements eligible for deferred binds. */
+static inline int zsql_parameter_names(sqlite3_stmt *s, int count) {
+  if (!s->parameters) {
+    s->parameters = calloc(count, sizeof(char *));
+    if (!s->parameters) {
+      return 0;
+    }
+    s->parameter_count = count;
+  }
+  return 1;
+}
+
+/* Keep the provider call out of the typed lookup loop. A hit must not flush
+ * the other parameters waiting for the next step. */
+static inline int zsql_lookup_parameter(sqlite3_stmt *s, const char *name) {
+  int index = (int)zxv_as_number(zsql_send(ZSQL_INDEX, zsql_stmt(s), 0, name, -1));
+  if (index > 0 && index <= s->parameters_known &&
+      zsql_parameter_names(s, s->parameters_known) && !s->parameters[index - 1]) {
+    size_t size = strlen(name) + 1;
+    char *copy = malloc(size);
+    if (copy) {
+      memcpy(copy, name, size);
+      s->parameters[index - 1] = copy;
+    }
+  }
+  return index;
+}
+
 static inline int sqlite3_bind_parameter_index(sqlite3_stmt *s, const char *name) {
-  return (int)zxv_as_number(zsql_send(ZSQL_INDEX, zsql_stmt(s), 0, name, -1));
+  if (s->parameters_known) {
+    for (int i = 0; i < s->parameter_count; i++) {
+      if (s->parameters[i] && !strcmp(s->parameters[i], name)) {
+        return i + 1;
+      }
+    }
+  }
+  return zsql_lookup_parameter(s, name);
 }
 
 /* Make S the statement that waits. Returns 0 if memory is full. */
@@ -1850,7 +1887,8 @@ static inline int sqlite3_extended_result_codes(sqlite3 *db, int enabled) {
 }
 
 static inline int sqlite3_bind_parameter_count(sqlite3_stmt *s) {
-  return zsql_stmt_status(ZSQL_BIND_PARAMETER_COUNT, s, 0);
+  return s->parameters_known ? s->parameters_known
+                             : zsql_stmt_status(ZSQL_BIND_PARAMETER_COUNT, s, 0);
 }
 
 static inline int sqlite3_stmt_readonly(sqlite3_stmt *s) {
@@ -1897,11 +1935,9 @@ static inline const char *sqlite3_bind_parameter_name(sqlite3_stmt *s, int i) {
     if (i < 1 || i > n) {
       return NULL;
     }
-    s->parameters = calloc(n, sizeof(char *));
-    if (!s->parameters) {
+    if (!zsql_parameter_names(s, n)) {
       return NULL;
     }
-    s->parameter_count = n;
   }
   if (i < 1 || i > s->parameter_count) {
     return NULL;

@@ -196,6 +196,39 @@ static void test_parameters(void) {
   sqlite3_finalize(s);
 }
 
+/* Reuse the same caller buffer for distinct names, then reuse the statement
+ * across resets and a schema change. Finalization must drop all old names. */
+static void test_named_parameters(void) {
+  run("CREATE TABLE named(x)");
+  sqlite3_stmt *s = prepare("SELECT :a, @a, :A, :a, ?8 FROM named UNION ALL "
+                            "SELECT :a, @a, :A, :a, ?8");
+  printf("named %d %s\n", sqlite3_bind_parameter_count(s),
+         sqlite3_bind_parameter_name(s, 2));
+  for (int i = 0; i < 3; i++) {
+    char key[] = ":a";
+    sqlite3_bind_int(s, sqlite3_bind_parameter_index(s, key), 10 + i);
+    key[0] = '@';
+    sqlite3_bind_int(s, sqlite3_bind_parameter_index(s, key), 20 + i);
+    sqlite3_bind_int(s, sqlite3_bind_parameter_index(s, ":A"), 30 + i);
+    sqlite3_bind_int(s, sqlite3_bind_parameter_index(s, "?8"), 40 + i);
+    int rc = sqlite3_step(s);
+    printf("named %d %s %d", rc, sqlite3_bind_parameter_name(s, 1),
+           sqlite3_bind_parameter_index(s, "$a"));
+    for (int j = 0; j < 5; j++) {
+      printf(" %d", sqlite3_column_int(s, j));
+    }
+    putchar('\n');
+    sqlite3_reset(s);
+    if (!i) {
+      run("ALTER TABLE named ADD COLUMN y");
+    }
+  }
+  sqlite3_finalize(s);
+  s = prepare("SELECT @a, :a");
+  printf("new index %d\n", sqlite3_bind_parameter_index(s, ":a"));
+  sqlite3_finalize(s);
+}
+
 static int destroyed;
 
 static void destroy(void *data) {
@@ -556,6 +589,7 @@ static void test_wide(void) {
 int main(void) {
   sqlite3_open(":memory:", &db);
   test_parameters();
+  test_named_parameters();
   test_limits();
   test_errors();
   test_changes();
